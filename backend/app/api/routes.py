@@ -1,0 +1,301 @@
+from datetime import date, datetime, time, timedelta, timezone
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.security import create_access_token, require_roles
+from app.db.session import get_db
+from app.models.entities import Appointment, Service, StaffProfile, StaffSchedule, User
+from app.models.enums import AppointmentStatus, UserRole
+from app.schemas.api import (
+    ActionResponse,
+    AppointmentRead,
+    AppointmentStatusUpdate,
+    AvailabilitySlot,
+    BookingCreate,
+    DailyScheduleResponse,
+    ServiceCreate,
+    ServiceRead,
+    StaffRead,
+    StaffScheduleCreate,
+    StaffScheduleRead,
+    TokenResponse,
+)
+from app.services.availability import (
+    assert_booking_slot_available,
+    calculate_availability,
+    ensure_utc,
+    get_service_or_404,
+    get_staff_or_404,
+)
+from app.services.notifications import notification_service
+
+
+router = APIRouter()
+
+
+@router.get("/services", response_model=list[ServiceRead])
+async def list_services(db: AsyncSession = Depends(get_db)) -> list[Service]:
+    return list(
+        await db.scalars(select(Service).where(Service.is_active.is_(True)).order_by(Service.name))
+    )
+
+
+@router.get("/staff", response_model=list[StaffRead])
+async def list_staff(db: AsyncSession = Depends(get_db)) -> list[StaffProfile]:
+    return list(
+        await db.scalars(
+            select(StaffProfile)
+            .options(selectinload(StaffProfile.user), selectinload(StaffProfile.schedules))
+            .where(StaffProfile.is_active.is_(True))
+            .order_by(StaffProfile.id)
+        )
+    )
+
+
+@router.get("/availability", response_model=list[AvailabilitySlot])
+async def get_availability(
+    staff_id: UUID,
+    service_id: UUID,
+    target_date: date = Query(alias="date"),
+    db: AsyncSession = Depends(get_db),
+) -> list[AvailabilitySlot]:
+    slots = await calculate_availability(
+        db, staff_id=staff_id, service_id=service_id, target_date=target_date
+    )
+    return [AvailabilitySlot(start_time=slot.start, end_time=slot.end) for slot in slots]
+
+
+@router.post("/appointments/book", response_model=AppointmentRead, status_code=201)
+async def book_appointment(
+    payload: BookingCreate, db: AsyncSession = Depends(get_db)
+) -> Appointment:
+    service = await get_service_or_404(db, payload.service_id)
+    staff = await get_staff_or_404(db, payload.staff_id)
+    start_time = ensure_utc(payload.start_time)
+    end_time = start_time + timedelta(minutes=service.duration_minutes)
+
+    await assert_booking_slot_available(
+        db, staff_id=payload.staff_id, start_time=start_time, end_time=end_time
+    )
+    customer = await db.scalar(
+        select(User).where(User.phone_number == payload.phone).with_for_update()
+    )
+    if customer is None:
+        customer = User(
+            name=payload.name.strip(),
+            phone_number=payload.phone.strip(),
+            role=UserRole.CUSTOMER,
+        )
+        db.add(customer)
+    else:
+        customer.name = payload.name.strip()
+
+    appointment = Appointment(
+        customer=customer,
+        staff=staff,
+        service=service,
+        start_time=start_time,
+        end_time=end_time,
+        status=AppointmentStatus.PENDING,
+        notes=payload.notes,
+    )
+    db.add(appointment)
+    await db.commit()
+
+    appointment = await _load_appointment(db, appointment.id)
+    await notification_service.dispatch_staff_request(appointment)
+    return appointment
+
+
+@router.post("/appointments/actions/{token}/accept", response_model=ActionResponse)
+async def accept_appointment(token: str, db: AsyncSession = Depends(get_db)) -> ActionResponse:
+    appointment = await _apply_token_action(db, token, AppointmentStatus.CONFIRMED)
+    await notification_service.dispatch_customer_update(appointment)
+    return ActionResponse(
+        appointment_id=appointment.id,
+        status=appointment.status,
+        message="Appointment confirmed",
+    )
+
+
+@router.post("/appointments/actions/{token}/decline", response_model=ActionResponse)
+async def decline_appointment(token: str, db: AsyncSession = Depends(get_db)) -> ActionResponse:
+    appointment = await _apply_token_action(db, token, AppointmentStatus.DECLINED)
+    await notification_service.dispatch_customer_update(appointment)
+    return ActionResponse(
+        appointment_id=appointment.id,
+        status=appointment.status,
+        message="Appointment declined",
+    )
+
+
+@router.get("/admin/dashboard/daily-schedule", response_model=DailyScheduleResponse)
+async def daily_schedule(
+    target_date: date = Query(alias="date"),
+    staff_id: UUID | None = Query(None, alias="staff_id"),
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF)),
+    db: AsyncSession = Depends(get_db),
+) -> DailyScheduleResponse:
+    day_start = datetime.combine(target_date, time.min, tzinfo=timezone.utc)
+    day_end = day_start + timedelta(days=1)
+    
+    query = (
+        select(Appointment)
+        .options(
+            selectinload(Appointment.customer),
+            selectinload(Appointment.service),
+            selectinload(Appointment.staff).selectinload(StaffProfile.user),
+        )
+        .where(Appointment.start_time >= day_start)
+        .where(Appointment.start_time < day_end)
+    )
+
+    # Strict role isolation: Staff can only see their own appointments
+    if current_user.role == UserRole.STAFF:
+        staff_profile = await db.scalar(
+            select(StaffProfile).where(StaffProfile.user_id == current_user.id)
+        )
+        if staff_profile is None:
+            raise HTTPException(status_code=403, detail="Staff profile not found for this user")
+        query = query.where(Appointment.staff_id == staff_profile.id)
+    elif current_user.role == UserRole.ADMIN and staff_id is not None:
+        # Shop Owner can optionally filter by a specific staff member
+        query = query.where(Appointment.staff_id == staff_id)
+
+    appointments = list(await db.scalars(query.order_by(Appointment.start_time)))
+    return DailyScheduleResponse(date=target_date, appointments=appointments)
+
+
+@router.patch("/admin/appointments/{appointment_id}/status", response_model=AppointmentRead)
+async def update_appointment_status(
+    appointment_id: UUID,
+    payload: AppointmentStatusUpdate,
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF)),
+    db: AsyncSession = Depends(get_db),
+) -> Appointment:
+    allowed = {
+        AppointmentStatus.CONFIRMED,
+        AppointmentStatus.DECLINED,
+        AppointmentStatus.COMPLETED,
+        AppointmentStatus.CANCELLED,
+    }
+    if payload.status not in allowed:
+        raise HTTPException(status_code=400, detail="Unsupported appointment status transition")
+    appointment = await db.scalar(
+        select(Appointment).where(Appointment.id == appointment_id).with_for_update()
+    )
+    if appointment is None:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+
+    # Staff can only update their own appointments
+    if current_user.role == UserRole.STAFF:
+        staff_profile = await db.scalar(
+            select(StaffProfile).where(StaffProfile.user_id == current_user.id)
+        )
+        if staff_profile is None or appointment.staff_id != staff_profile.id:
+            raise HTTPException(status_code=403, detail="Staff can only modify their own assigned appointments")
+
+    appointment.status = payload.status
+    appointment.action_token = None
+    await db.commit()
+    return await _load_appointment(db, appointment_id)
+
+
+@router.post("/admin/services", response_model=ServiceRead, status_code=201)
+async def upsert_service(
+    payload: ServiceCreate,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> Service:
+    service = Service(**payload.model_dump())
+    db.add(service)
+    await db.commit()
+    await db.refresh(service)
+    return service
+
+
+@router.post("/admin/staff/schedule", response_model=StaffScheduleRead, status_code=201)
+async def configure_staff_schedule(
+    payload: StaffScheduleCreate,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> StaffSchedule:
+    await get_staff_or_404(db, payload.staff_id)
+    if payload.start_time >= payload.end_time:
+        raise HTTPException(status_code=400, detail="start_time must be before end_time")
+    schedule = StaffSchedule(**payload.model_dump())
+    db.add(schedule)
+    await db.commit()
+    await db.refresh(schedule)
+    return schedule
+
+
+@router.get("/customer/my-appointments", response_model=list[AppointmentRead])
+async def my_appointments(
+    current_user: User = Depends(require_roles(UserRole.CUSTOMER, UserRole.ADMIN, UserRole.STAFF)),
+    db: AsyncSession = Depends(get_db),
+) -> list[Appointment]:
+    return list(
+        await db.scalars(
+            select(Appointment)
+            .options(
+                selectinload(Appointment.customer),
+                selectinload(Appointment.service),
+                selectinload(Appointment.staff).selectinload(StaffProfile.user),
+            )
+            .where(Appointment.customer_id == current_user.id)
+            .order_by(Appointment.start_time.desc())
+        )
+    )
+
+
+@router.post("/auth/dev-token", response_model=TokenResponse)
+async def dev_token(phone_number: str, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+    user = await db.scalar(select(User).where(User.phone_number == phone_number))
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found with given phone number")
+    return TokenResponse(access_token=create_access_token(user.id, user.role))
+
+
+
+async def _apply_token_action(
+    db: AsyncSession, token: str, new_status: AppointmentStatus
+) -> Appointment:
+    appointment = await db.scalar(
+        select(Appointment)
+        .options(
+            selectinload(Appointment.customer),
+            selectinload(Appointment.service),
+            selectinload(Appointment.staff).selectinload(StaffProfile.user),
+        )
+        .where(
+            Appointment.action_token == token,
+            Appointment.status == AppointmentStatus.PENDING,
+        )
+        .with_for_update()
+    )
+    if appointment is None:
+        raise HTTPException(status_code=404, detail="Action link is invalid or already used")
+    appointment.status = new_status
+    appointment.action_token = None
+    await db.commit()
+    return await _load_appointment(db, appointment.id)
+
+
+async def _load_appointment(db: AsyncSession, appointment_id: UUID) -> Appointment:
+    appointment = await db.scalar(
+        select(Appointment)
+        .options(
+            selectinload(Appointment.customer),
+            selectinload(Appointment.service),
+            selectinload(Appointment.staff).selectinload(StaffProfile.user),
+        )
+        .where(Appointment.id == appointment_id)
+    )
+    if appointment is None:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+    return appointment

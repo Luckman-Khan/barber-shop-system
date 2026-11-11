@@ -1,0 +1,1337 @@
+export type UserRole = "CUSTOMER" | "STAFF" | "ADMIN";
+
+export type AppointmentStatus =
+  | "PENDING"
+  | "CONFIRMED"
+  | "DECLINED"
+  | "COMPLETED"
+  | "CANCELLED";
+
+export type Service = {
+  id: string;
+  name: string;
+  duration_minutes: number;
+  price: string;
+  description: string;
+  is_active: boolean;
+  image_url?: string;
+  category?: string;
+  tags?: string[];
+};
+
+export type Staff = {
+  id: string;
+  user: {
+    id: string;
+    name: string;
+    phone_number: string;
+    role: UserRole;
+  };
+  bio: string | null;
+  specialties: string[];
+  chair_number: number;
+  color: string;
+  working_hours: {
+    enabled: boolean;
+    open_time: string;
+    close_time: string;
+    closed_days: number[];
+  };
+};
+
+export type AvailabilitySlot = {
+  start_time: string;
+  end_time: string;
+};
+
+export type TimelineSlotStatus = "available" | "booked" | "completed" | "break" | "past";
+
+export type TimelineSlot = {
+  start_time: string;
+  end_time: string;
+  status: TimelineSlotStatus;
+  appointment?: Appointment;
+};
+
+export type StaffTimeline = {
+  staff: Staff;
+  date: string;
+  slots: TimelineSlot[];
+};
+
+export type ShopSettings = {
+  shop_name: string;
+  open_time: string; // e.g. "09:00"
+  close_time: string; // e.g. "19:00"
+  closed_days: number[]; // 0=Sun, 1=Mon, ..., 6=Sat
+  lunch_break: {
+    enabled: boolean;
+    start_time: string; // "13:00"
+    end_time: string; // "13:30"
+  };
+  slot_duration_minutes: number;
+};
+
+export const defaultShopSettings: ShopSettings = {
+  shop_name: "Blade & Chair",
+  open_time: "09:00",
+  close_time: "19:00",
+  closed_days: [0], // Closed on Sundays by default
+  lunch_break: {
+    enabled: true,
+    start_time: "13:00",
+    end_time: "13:30",
+  },
+  slot_duration_minutes: 30,
+};
+
+export type Appointment = {
+  id: string;
+  customer: {
+    id: string;
+    name: string;
+    phone_number: string;
+    role: UserRole;
+  };
+  staff_id: string;
+  service: Service;
+  start_time: string;
+  end_time: string;
+  status: AppointmentStatus;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type BookingPayload = {
+  name: string;
+  phone: string;
+  service_id?: string;
+  staff_id: string;
+  start_time: string;
+  notes?: string;
+};
+
+export type ManualBusyPayload = {
+  staff_id: string;
+  duration_minutes: number;
+  customer_name?: string;
+  notes?: string;
+};
+
+export type AuthUser = {
+  id: string;
+  name: string;
+  phone_number: string;
+  role: UserRole;
+  staff_id?: string;
+  bio?: string;
+};
+
+export const MAX_BOOKING_DAYS = 6; // Today + next 6 days (7 days total)
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
+const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS !== "false";
+
+export const mockServices: Service[] = [
+  {
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "Korean Layered Flow",
+    duration_minutes: 40,
+    price: "38.00",
+    description: "Soft scissor-textured layered flow with natural drape, curtain fringe, and weightless volume.",
+    is_active: true,
+    image_url: "/hairstyles/Korean_layered_flow.jpg",
+    category: "Modern & Layered",
+    tags: ["Trending", "Scissor Cut", "Curtain Flow"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000002",
+    name: "High Skin Fade",
+    duration_minutes: 30,
+    price: "32.00",
+    description: "Crisp foil-shaver razor skin fade on sides with sharp symmetry and precision edge lineup.",
+    is_active: true,
+    image_url: "/hairstyles/high_skin_fade.png",
+    category: "Fades & Tapers",
+    tags: ["Popular", "Skin Fade", "Sharp Lineup"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000003",
+    name: "Low Fade with Fringes",
+    duration_minutes: 35,
+    price: "35.00",
+    description: "Subtle low drop fade paired with textured messy forward fringe and temple blending.",
+    is_active: true,
+    image_url: "/hairstyles/LowFade_fringes.jpg",
+    category: "Fades & Tapers",
+    tags: ["Low Fade", "Messy Fringe", "Casual"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000004",
+    name: "Classic Low Taper",
+    duration_minutes: 30,
+    price: "30.00",
+    description: "Tailored neckline and sideburns taper preserving natural volume and shape on top.",
+    is_active: true,
+    image_url: "/hairstyles/Low_taper.jpg",
+    category: "Fades & Tapers",
+    tags: ["Classic", "Taper", "Clean Neckline"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000005",
+    name: "Modern Spiky Texture",
+    duration_minutes: 30,
+    price: "32.00",
+    description: "Defined piecey texture styled upward with matte clay and graduated mid-fade contrast.",
+    is_active: true,
+    image_url: "/hairstyles/spiky.png",
+    category: "Textured & Crops",
+    tags: ["Textured", "Matte Look", "Spiky"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000006",
+    name: "Executive Pompadour",
+    duration_minutes: 45,
+    price: "42.00",
+    description: "Sweeping high-volume classic pompadour with immaculate razor side parting and polish.",
+    is_active: true,
+    image_url: "/hairstyles/pompadour.png",
+    category: "Quiffs & Pompadours",
+    tags: ["Executive", "Pompadour", "High Volume"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000007",
+    name: "Messy Textured Quiff",
+    duration_minutes: 35,
+    price: "36.00",
+    description: "Effortless fingers-through brushed quiff with textured crown and tapered temple transition.",
+    is_active: true,
+    image_url: "/hairstyles/messy_quiff.png",
+    category: "Quiffs & Pompadours",
+    tags: ["Quiff", "Effortless", "Textured"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000008",
+    name: "Textured French Crop",
+    duration_minutes: 30,
+    price: "34.00",
+    description: "Blunt horizontal micro-fringe with heavy point-cutting and high skin fade contrast.",
+    is_active: true,
+    image_url: "/hairstyles/textured_crop.jpg",
+    category: "Textured & Crops",
+    tags: ["French Crop", "Low Maintenance", "Fringe"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000009",
+    name: "Modern Curly Mullet",
+    duration_minutes: 45,
+    price: "44.00",
+    description: "Temple taper fade with defined cascading curls and dramatic length through the nape.",
+    is_active: true,
+    image_url: "/hairstyles/curly_mullet.jpg",
+    category: "Modern & Layered",
+    tags: ["Mullet", "Curly", "Statement"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000010",
+    name: "Trendy Wolf Cut",
+    duration_minutes: 50,
+    price: "46.00",
+    description: "Voluminous shaggy layers with shattered fringe and face-contouring textured silhouette.",
+    is_active: true,
+    image_url: "/hairstyles/wolf.jpg",
+    category: "Modern & Layered",
+    tags: ["Wolf Cut", "Shaggy", "Stylized"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000011",
+    name: "Precision Buzz & Lineup",
+    duration_minutes: 20,
+    price: "24.00",
+    description: "Clean uniform clipper buzz cut finished with surgical straight-razor edge and beard blend.",
+    is_active: true,
+    image_url: "/hairstyles/buzz.png",
+    category: "Fades & Tapers",
+    tags: ["Buzz Cut", "Quick", "Razor Edge"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000012",
+    name: "Shaggy Layered Waves",
+    duration_minutes: 40,
+    price: "38.00",
+    description: "Casual relaxed scissor layers designed for wavy texture, effortless flow and feathering.",
+    is_active: true,
+    image_url: "/hairstyles/shaggy.png",
+    category: "Modern & Layered",
+    tags: ["Waves", "Casual", "Mid-Length"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000013",
+    name: "Low Fade High Top",
+    duration_minutes: 35,
+    price: "36.00",
+    description: "Sculpted high volume on top paired with a clean graduated low fade along sides.",
+    is_active: true,
+    image_url: "/hairstyles/lowFade_highTop.jpg",
+    category: "Fades & Tapers",
+    tags: ["High Top", "Low Fade", "Defined"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000014",
+    name: "Classic Mullet Flow",
+    duration_minutes: 40,
+    price: "40.00",
+    description: "Classic straight-hair mullet with feathered sideburns and full length back flow.",
+    is_active: true,
+    image_url: "/hairstyles/mullet.jpg",
+    category: "Modern & Layered",
+    tags: ["Mullet", "Vintage", "Flow"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000015",
+    name: "Volume Brush-Up Quiff",
+    duration_minutes: 35,
+    price: "38.00",
+    description: "Dense vertical lift with blow-dried front volume and tapered side profile.",
+    is_active: true,
+    image_url: "/hairstyles/quiff.png",
+    category: "Quiffs & Pompadours",
+    tags: ["Quiff", "Volume", "Brush Up"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000016",
+    name: "Taper Fade with Messy Top",
+    duration_minutes: 35,
+    price: "34.00",
+    description: "Messy point-cut crown styling seamlessly blending into a tight temple and nape taper.",
+    is_active: true,
+    image_url: "/hairstyles/taperFade_messy.jpg",
+    category: "Textured & Crops",
+    tags: ["Taper Fade", "Messy Top", "Textured"],
+  },
+];
+
+// Special placeholder service for walk-in customers (barber sets busy manually)
+export const WALK_IN_SERVICE: Service = {
+  id: "00000000-0000-4000-8000-00000000FFFF",
+  name: "Walk-in Service",
+  duration_minutes: 30,
+  price: "0.00",
+  description: "Walk-in customer being served at the shop. Duration and price determined in-person.",
+  is_active: true,
+  category: "Walk-in",
+  tags: ["Walk-in", "In-Person"],
+};
+
+// Special placeholder service for customers who skip hairstyle selection
+export const CONSULTATION_SERVICE: Service = {
+  id: "00000000-0000-4000-8000-00000000FFFE",
+  name: "Consultation — Discuss with Barber",
+  duration_minutes: 30,
+  price: "0.00",
+  description: "Open consultation slot. The customer will discuss their desired hairstyle and service with the barber at the shop.",
+  is_active: true,
+  category: "Consultation",
+  tags: ["Consultation", "Open", "Discuss"],
+};
+
+export const mockStaff: Staff[] = [
+  {
+    id: "10000000-0000-4000-8000-000000000001",
+    user: {
+      id: "20000000-0000-4000-8000-000000000001",
+      name: "Ari Stone",
+      phone_number: "+15550001001",
+      role: "STAFF",
+    },
+    bio: "Sharp fades, calm chair, detail-obsessed finish.",
+    specialties: [mockServices[0].id, mockServices[1].id],
+    chair_number: 1,
+    color: "#f97316",
+    working_hours: { enabled: true, open_time: "09:00", close_time: "19:00", closed_days: [0] },
+  },
+  {
+    id: "10000000-0000-4000-8000-000000000002",
+    user: {
+      id: "20000000-0000-4000-8000-000000000002",
+      name: "Maya Brooks",
+      phone_number: "+15550001002",
+      role: "STAFF",
+    },
+    bio: "Textured cuts, beards, and easy conversation.",
+    specialties: [mockServices[1].id, mockServices[2].id],
+    chair_number: 2,
+    color: "#38bdf8",
+    working_hours: { enabled: true, open_time: "10:00", close_time: "18:00", closed_days: [0, 1] },
+  },
+  {
+    id: "10000000-0000-4000-8000-000000000003",
+    user: {
+      id: "20000000-0000-4000-8000-000000000003",
+      name: "Leo Carter",
+      phone_number: "+15550001003",
+      role: "STAFF",
+    },
+    bio: "Classic barbering with fast, clean execution.",
+    specialties: [mockServices[0].id, mockServices[3].id],
+    chair_number: 3,
+    color: "#a78bfa",
+    working_hours: { enabled: true, open_time: "09:00", close_time: "17:00", closed_days: [0] },
+  },
+];
+
+
+export const demoAccounts: AuthUser[] = [
+  {
+    id: "00000000-0000-0000-0000-000000000000",
+    name: "Marcus Vance",
+    phone_number: "+15550000000",
+    role: "ADMIN",
+    bio: "Shop Owner & Master Barber",
+  },
+  {
+    id: mockStaff[0].user.id,
+    name: mockStaff[0].user.name,
+    phone_number: mockStaff[0].user.phone_number,
+    role: "STAFF",
+    staff_id: mockStaff[0].id,
+    bio: mockStaff[0].bio ?? "",
+  },
+  {
+    id: mockStaff[1].user.id,
+    name: mockStaff[1].user.name,
+    phone_number: mockStaff[1].user.phone_number,
+    role: "STAFF",
+    staff_id: mockStaff[1].id,
+    bio: mockStaff[1].bio ?? "",
+  },
+  {
+    id: mockStaff[2].user.id,
+    name: mockStaff[2].user.name,
+    phone_number: mockStaff[2].user.phone_number,
+    role: "STAFF",
+    staff_id: mockStaff[2].id,
+    bio: mockStaff[2].bio ?? "",
+  },
+  {
+    id: "40000000-0000-4000-8000-000000000001",
+    name: "Noah Perez",
+    phone_number: "+15550101010",
+    role: "CUSTOMER",
+  },
+  {
+    id: "40000000-0000-4000-8000-000000000002",
+    name: "Sam Lee",
+    phone_number: "+15550101111",
+    role: "CUSTOMER",
+  },
+];
+
+/* ─── Real IST Time Helpers ─── */
+
+export function getISTDateString(date: Date = new Date()): string {
+  // Return YYYY-MM-DD in Asia/Kolkata timezone
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+  return parts; // format is YYYY-MM-DD
+}
+
+export function getISTNow(): Date {
+  // Returns current Date object
+  return new Date();
+}
+
+export function getAvailableDateOptions(): { date: string; label: string; dayName: string; isToday: boolean; isClosed?: boolean }[] {
+  const options = [];
+  const now = new Date();
+  const settings = loadSettings();
+  
+  for (let i = 0; i <= MAX_BOOKING_DAYS; i++) {
+    const target = new Date(now);
+    target.setDate(now.getDate() + i);
+    const dateStr = getISTDateString(target);
+
+    // Get IST day of week (0=Sun, 1=Mon, ..., 6=Sat)
+    const istDayOfWeek = new Date(`${dateStr}T12:00:00+05:30`).getDay();
+    const isClosed = settings.closed_days?.includes(istDayOfWeek);
+
+    const dayName = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      weekday: "short",
+    }).format(target);
+
+    const monthDay = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      month: "short",
+      day: "numeric",
+    }).format(target);
+
+    let label = `${dayName}, ${monthDay}`;
+    if (i === 0) label = `Today (${dayName}, ${monthDay})`;
+    else if (i === 1) label = `Tomorrow (${dayName}, ${monthDay})`;
+    if (isClosed) label += " [Closed]";
+
+    options.push({
+      date: dateStr,
+      label,
+      dayName,
+      isToday: i === 0,
+      isClosed,
+    });
+  }
+  return options;
+}
+
+function todayAt(hour: number, minute = 0) {
+  const todayStr = getISTDateString();
+  const date = new Date(`${todayStr}T00:00:00+05:30`);
+  date.setHours(hour, minute, 0, 0);
+  return date.toISOString();
+}
+
+export const initialMockAppointments: Appointment[] = [
+  {
+    id: "30000000-0000-4000-8000-000000000001",
+    customer: {
+      id: "40000000-0000-4000-8000-000000000001",
+      name: "Noah Perez",
+      phone_number: "+15550101010",
+      role: "CUSTOMER",
+    },
+    staff_id: mockStaff[0].id,
+    service: mockServices[1],
+    start_time: todayAt(9, 0),
+    end_time: todayAt(9, 45),
+    status: "COMPLETED",
+    notes: "Signature fade & beard trim.",
+    created_at: todayAt(8, 0),
+    updated_at: todayAt(9, 46),
+  },
+  {
+    id: "30000000-0000-4000-8000-000000000002",
+    customer: {
+      id: "40000000-0000-4000-8000-000000000002",
+      name: "Sam Lee",
+      phone_number: "+15550101111",
+      role: "CUSTOMER",
+    },
+    staff_id: mockStaff[0].id,
+    service: mockServices[0],
+    start_time: todayAt(10, 0),
+    end_time: todayAt(10, 30),
+    status: "CONFIRMED",
+    notes: null,
+    created_at: todayAt(8, 10),
+    updated_at: todayAt(8, 12),
+  },
+  {
+    id: "30000000-0000-4000-8000-000000000003",
+    customer: {
+      id: "40000000-0000-4000-8000-000000000003",
+      name: "Imani Cole",
+      phone_number: "+15550101212",
+      role: "CUSTOMER",
+    },
+    staff_id: mockStaff[1].id,
+    service: mockServices[2],
+    start_time: todayAt(14, 0),
+    end_time: todayAt(14, 40),
+    status: "PENDING",
+    notes: "Scissor layered trim.",
+    created_at: todayAt(9, 20),
+    updated_at: todayAt(9, 20),
+  },
+];
+
+/* ─── Cross-Tab Realtime Bus & Tab-Isolated Storage ─── */
+
+const STORE_KEY = "barber_mock_appointments_v2";
+const AUTH_KEY = "barber_auth_user_v2";
+const SETTINGS_KEY = "barber_shop_settings_v1";
+const SERVICES_KEY = "barber_custom_services_v1";
+const STAFF_KEY = "barber_custom_staff_v1";
+
+export function loadSettings(): ShopSettings {
+  if (typeof window === "undefined") return { ...defaultShopSettings };
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    if (raw) {
+      return { ...defaultShopSettings, ...JSON.parse(raw) };
+    }
+  } catch {
+    /* fallback */
+  }
+  return { ...defaultShopSettings };
+}
+
+export function saveSettings(settings: ShopSettings) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  broadcastRealtimeEvent({ type: "SETTINGS_UPDATED", settings });
+}
+
+export function loadCustomServices(): Service[] {
+  if (typeof window === "undefined") return [...mockServices];
+  try {
+    const raw = window.localStorage.getItem(SERVICES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as Service[];
+      }
+    }
+  } catch {
+    /* fallback */
+  }
+  return [...mockServices];
+}
+
+export function saveCustomServices(services: Service[]) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(SERVICES_KEY, JSON.stringify(services));
+  broadcastRealtimeEvent({ type: "SERVICES_UPDATED", services });
+}
+
+export function loadCustomStaff(): Staff[] {
+  if (typeof window === "undefined") return [...mockStaff];
+  try {
+    const raw = window.localStorage.getItem(STAFF_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return (parsed as Partial<Staff>[]).map((item, index) => ({
+          ...item,
+          chair_number: item.chair_number ?? index + 1,
+          color: item.color ?? colorsForChair(index),
+          working_hours: item.working_hours ?? { enabled: true, open_time: "09:00", close_time: "19:00", closed_days: [0] },
+        })) as Staff[];
+      }
+    }
+  } catch {
+    /* fallback */
+  }
+  return [...mockStaff];
+}
+
+function colorsForChair(index: number) {
+  return ["#f97316", "#38bdf8", "#a78bfa", "#34d399", "#fb7185", "#facc15"][index % 6];
+}
+
+export function saveCustomStaff(staff: Staff[]) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(STAFF_KEY, JSON.stringify(staff));
+  broadcastRealtimeEvent({ type: "STAFF_UPDATED", staff });
+}
+
+export type RealtimeEvent =
+  | { type: "BOOKING_CREATED"; appointment: Appointment }
+  | { type: "APPOINTMENT_UPDATED"; appointment: Appointment }
+  | { type: "SETTINGS_UPDATED"; settings: ShopSettings }
+  | { type: "SERVICES_UPDATED"; services: Service[] }
+  | { type: "STAFF_UPDATED"; staff: Staff[] }
+  | { type: "DATA_SYNC" };
+
+let syncChannel: BroadcastChannel | null = null;
+if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+  try {
+    syncChannel = new BroadcastChannel("barber_realtime_sync");
+    syncChannel.onmessage = (event) => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("barber_realtime_event", { detail: event.data }));
+        window.dispatchEvent(new CustomEvent("barber_data_updated"));
+      }
+    };
+  } catch {
+    /* fallback if unsupported */
+  }
+}
+
+// Fallback to storage event for older tabs/browsers
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === STORE_KEY) {
+      window.dispatchEvent(new CustomEvent("barber_data_updated"));
+    }
+  });
+}
+
+export function broadcastRealtimeEvent(event: RealtimeEvent) {
+  if (typeof window === "undefined") return;
+  // Local tab dispatch
+  window.dispatchEvent(new CustomEvent("barber_realtime_event", { detail: event }));
+  window.dispatchEvent(new CustomEvent("barber_data_updated"));
+
+  // Cross-tab broadcast
+  if (syncChannel) {
+    try {
+      syncChannel.postMessage(event);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export function playNotificationChime() {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof window.AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    // Pleasant 2-tone melodic chime
+    const osc1 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    osc1.type = "sine";
+    osc1.frequency.setValueAtTime(659.25, now); // E5
+    gain1.gain.setValueAtTime(0.18, now);
+    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc1.connect(gain1);
+    gain1.connect(ctx.destination);
+    osc1.start(now);
+    osc1.stop(now + 0.3);
+
+    const osc2 = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    osc2.type = "sine";
+    osc2.frequency.setValueAtTime(880.0, now + 0.12); // A5
+    gain2.gain.setValueAtTime(0.22, now + 0.12);
+    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    osc2.connect(gain2);
+    gain2.connect(ctx.destination);
+    osc2.start(now + 0.12);
+    osc2.stop(now + 0.6);
+  } catch {
+    /* ignore browser autoplay restrictions */
+  }
+}
+
+export function loadStore(): Appointment[] {
+  if (typeof window === "undefined") return [...initialMockAppointments];
+  try {
+    const raw = window.localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as Appointment[];
+      }
+    }
+  } catch {
+    /* fallback to initial */
+  }
+  const seed = [...initialMockAppointments];
+  if (typeof window !== "undefined") {
+    window.localStorage.setItem(STORE_KEY, JSON.stringify(seed));
+  }
+  return seed;
+}
+
+export function saveStore(appointments: Appointment[], eventDetail?: RealtimeEvent) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(STORE_KEY, JSON.stringify(appointments));
+  if (eventDetail) {
+    broadcastRealtimeEvent(eventDetail);
+  } else {
+    broadcastRealtimeEvent({ type: "DATA_SYNC" });
+  }
+}
+
+export function getAuthUser(): AuthUser | null {
+  if (typeof window === "undefined") return null;
+  try {
+    // Strictly tab-isolated session storage: user must authenticate in this tab
+    const sessionRaw = window.sessionStorage.getItem(AUTH_KEY);
+    if (sessionRaw) {
+      return JSON.parse(sessionRaw) as AuthUser;
+    }
+  } catch {
+    /* fallback */
+  }
+  return null;
+}
+
+export function setAuthUser(user: AuthUser) {
+  if (typeof window === "undefined") return;
+  // Strictly tab-isolated session storage: keeps this tab locked to this entity
+  window.sessionStorage.setItem(AUTH_KEY, JSON.stringify(user));
+  if (user.role === "ADMIN" || user.role === "STAFF") {
+    window.sessionStorage.setItem("barber_admin_token", `mock_jwt_token_${user.id}`);
+  } else {
+    window.sessionStorage.removeItem("barber_admin_token");
+  }
+  window.dispatchEvent(new CustomEvent("barber_auth_updated", { detail: user }));
+}
+
+export function logoutUser() {
+  if (typeof window === "undefined") return;
+  window.sessionStorage.removeItem(AUTH_KEY);
+  window.sessionStorage.removeItem("barber_admin_token");
+  window.dispatchEvent(new CustomEvent("barber_auth_updated", { detail: null }));
+}
+
+/* ─── Core API & Fallback Logic ─── */
+
+async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...init?.headers,
+    },
+  });
+  if (!response.ok) {
+    throw new Error(await response.text());
+  }
+  return response.json() as Promise<T>;
+}
+
+function authHeaders(): HeadersInit {
+  if (typeof window === "undefined") return {};
+  const token = window.localStorage.getItem("barber_admin_token");
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function withFallback<T>(request: () => Promise<T>, fallback: () => T): Promise<T> {
+  if (!USE_MOCKS) {
+    return request();
+  }
+  try {
+    return await request();
+  } catch {
+    return fallback();
+  }
+}
+
+function parseTimeToMinutes(timeStr: string): number {
+  const [h, m] = timeStr.split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+export function calculateAvailableSlots(
+  staffId: string,
+  serviceId: string,
+  date: string,
+): AvailabilitySlot[] {
+  const currentServices = loadCustomServices();
+  const selectedService =
+    currentServices.find((service) => service.id === serviceId)
+    ?? (serviceId === CONSULTATION_SERVICE.id ? CONSULTATION_SERVICE : null)
+    ?? (serviceId === WALK_IN_SERVICE.id ? WALK_IN_SERVICE : null)
+    ?? currentServices[0];
+  const duration = selectedService?.duration_minutes || 30;
+
+  const settings = loadSettings();
+  const staff = loadCustomStaff().find((item) => item.id === staffId);
+  const workingHours = staff?.working_hours;
+  // Check if shop or this barber is closed on this date
+  const targetDateObj = new Date(`${date}T12:00:00+05:30`);
+  const dayOfWeek = targetDateObj.getDay();
+  if (settings.closed_days?.includes(dayOfWeek) || workingHours?.closed_days?.includes(dayOfWeek)) {
+    return []; // Shop closed
+  }
+
+  const store = loadStore();
+  const now = new Date();
+  const todayStr = getISTDateString(now);
+
+  // Shop hours from settings
+  const shopStartMin = Math.max(parseTimeToMinutes(settings.open_time || "09:00"), parseTimeToMinutes(workingHours?.open_time || settings.open_time || "09:00"));
+  const shopEndMin = Math.min(parseTimeToMinutes(settings.close_time || "19:00"), parseTimeToMinutes(workingHours?.close_time || settings.close_time || "19:00"));
+  const slotInterval = settings.slot_duration_minutes || 30;
+
+  // Active blocking appointments for this staff on this date
+  const blockingAppointments = store.filter((a) => {
+    if (a.staff_id !== staffId) return false;
+    if (a.status === "DECLINED" || a.status === "CANCELLED") return false;
+    const aDate = getISTDateString(new Date(a.start_time));
+    return aDate === date;
+  });
+
+  // Calculate current IST minutes for today
+  const utcNow = now.getTime();
+  const istOffsetMs = 5.5 * 60 * 60 * 1000;
+  const istDate = new Date(utcNow + istOffsetMs);
+  const currentISTTotalMinutes = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+
+  const slots: AvailabilitySlot[] = [];
+  let currentMin = shopStartMin;
+
+  const lunchStart = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.start_time) : -1;
+  const lunchEnd = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.end_time) : -1;
+
+  while (currentMin + duration <= shopEndMin) {
+    const slotStart = currentMin;
+    const slotEnd = currentMin + duration;
+
+    // Lunch break check
+    const overlapsLunch = settings.lunch_break?.enabled && slotStart < lunchEnd && slotEnd > lunchStart;
+
+    // Past time check if selected date is Today in IST
+    const isPastToday = date === todayStr && slotStart <= currentISTTotalMinutes;
+
+    // Check collision with appointments
+    let isBooked = false;
+    for (const appt of blockingAppointments) {
+      const aStart = new Date(appt.start_time);
+      const aEnd = new Date(appt.end_time);
+      const apptISTStart = new Date(aStart.getTime() + istOffsetMs);
+      const apptISTEnd = new Date(aEnd.getTime() + istOffsetMs);
+      const aStartMin = apptISTStart.getUTCHours() * 60 + apptISTStart.getUTCMinutes();
+      const aEndMin = apptISTEnd.getUTCHours() * 60 + apptISTEnd.getUTCMinutes();
+
+      if (slotStart < aEndMin && slotEnd > aStartMin) {
+        isBooked = true;
+        break;
+      }
+    }
+
+    if (!overlapsLunch && !isPastToday && !isBooked) {
+      const startH = Math.floor(slotStart / 60).toString().padStart(2, "0");
+      const startM = (slotStart % 60).toString().padStart(2, "0");
+      const endH = Math.floor(slotEnd / 60).toString().padStart(2, "0");
+      const endM = (slotEnd % 60).toString().padStart(2, "0");
+
+      slots.push({
+        start_time: `${date}T${startH}:${startM}:00+05:30`,
+        end_time: `${date}T${endH}:${endM}:00+05:30`,
+      });
+    }
+
+    currentMin += slotInterval;
+  }
+
+  return slots;
+}
+
+export function calculateDailySchedule(
+  date: string,
+  staffIdFilter?: string,
+  currentUser?: AuthUser | null,
+): { date: string; appointments: Appointment[] } {
+  const store = loadStore();
+  const activeUser = currentUser !== undefined ? currentUser : getAuthUser();
+
+  const dayAppointments = store.filter((a) => {
+    const aDate = getISTDateString(new Date(a.start_time));
+    if (aDate !== date) return false;
+
+    // Strict Role-based Data Isolation:
+    if (activeUser?.role === "STAFF") {
+      // Staff barber can strictly ONLY see his own appointments
+      return a.staff_id === activeUser.staff_id;
+    }
+
+    if (activeUser?.role === "CUSTOMER") {
+      // Customer can strictly ONLY see their own bookings
+      return a.customer.phone_number === activeUser.phone_number;
+    }
+
+    // Shop Owner (ADMIN): Can track all staffs or filter by specific staff
+    if (staffIdFilter && staffIdFilter !== "ALL" && a.staff_id !== staffIdFilter) {
+      return false;
+    }
+    return true;
+  });
+
+  return { date, appointments: dayAppointments };
+}
+
+export function calculateStaffTimeline(
+  staffId: string,
+  date: string,
+  durationMinutes = 30,
+): StaffTimeline {
+  const currentStaffList = loadCustomStaff();
+  const staff = currentStaffList.find((s) => s.id === staffId) ?? currentStaffList[0] ?? mockStaff[0];
+  const settings = loadSettings();
+  const store = loadStore();
+  const now = new Date();
+  const todayStr = getISTDateString(now);
+
+  const workingHours = staff?.working_hours;
+  const targetDay = new Date(`${date}T12:00:00+05:30`).getDay();
+  const isClosed = settings.closed_days?.includes(targetDay) || workingHours?.closed_days?.includes(targetDay);
+  const shopStartMin = Math.max(parseTimeToMinutes(settings.open_time || "09:00"), parseTimeToMinutes(workingHours?.open_time || settings.open_time || "09:00"));
+  const shopEndMin = Math.min(parseTimeToMinutes(settings.close_time || "19:00"), parseTimeToMinutes(workingHours?.close_time || settings.close_time || "19:00"));
+  const stepMinutes = durationMinutes || settings.slot_duration_minutes || 30;
+
+  // Calculate current IST minutes for today
+  const utcNow = now.getTime();
+  const istOffsetMs = 5.5 * 60 * 60 * 1000;
+  const istDate = new Date(utcNow + istOffsetMs);
+  const currentISTTotalMinutes = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+
+  const blockingAppointments = store.filter((a) => {
+    if (a.staff_id !== staffId) return false;
+    if (a.status === "DECLINED" || a.status === "CANCELLED") return false;
+    const aDate = getISTDateString(new Date(a.start_time));
+    return aDate === date;
+  });
+
+  const slots: TimelineSlot[] = [];
+  let currentMin = shopStartMin;
+
+  const lunchStart = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.start_time) : -1;
+  const lunchEnd = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.end_time) : -1;
+
+  while (currentMin + stepMinutes <= shopEndMin) {
+    const slotStart = currentMin;
+    const slotEnd = currentMin + stepMinutes;
+
+    const startH = Math.floor(slotStart / 60).toString().padStart(2, "0");
+    const startM = (slotStart % 60).toString().padStart(2, "0");
+    const endH = Math.floor(slotEnd / 60).toString().padStart(2, "0");
+    const endM = (slotEnd % 60).toString().padStart(2, "0");
+
+    const startTimeISO = `${date}T${startH}:${startM}:00+05:30`;
+    const endTimeISO = `${date}T${endH}:${endM}:00+05:30`;
+
+    // Check collision with appointments
+    let matchingAppt: Appointment | undefined;
+    for (const appt of blockingAppointments) {
+      const aStart = new Date(appt.start_time);
+      const aEnd = new Date(appt.end_time);
+      const apptISTStart = new Date(aStart.getTime() + istOffsetMs);
+      const apptISTEnd = new Date(aEnd.getTime() + istOffsetMs);
+      const aStartMin = apptISTStart.getUTCHours() * 60 + apptISTStart.getUTCMinutes();
+      const aEndMin = apptISTEnd.getUTCHours() * 60 + apptISTEnd.getUTCMinutes();
+
+      if (slotStart < aEndMin && slotEnd > aStartMin) {
+        matchingAppt = appt;
+        break;
+      }
+    }
+
+    // Lunch break
+    const isLunch = settings.lunch_break?.enabled && slotStart < lunchEnd && slotEnd > lunchStart;
+
+    const isPast = date === todayStr && slotStart <= currentISTTotalMinutes;
+
+    let status: TimelineSlotStatus = "available";
+    if (isClosed) status = "break";
+    else if (isPast) {
+      status = "past";
+    } else if (isLunch) {
+      status = "break";
+    } else if (matchingAppt) {
+      status = matchingAppt.status === "COMPLETED" ? "completed" : "booked";
+    }
+
+    slots.push({
+      start_time: startTimeISO,
+      end_time: endTimeISO,
+      status,
+      appointment: matchingAppt,
+    });
+
+    currentMin += stepMinutes;
+  }
+
+  return { staff, date, slots };
+}
+
+export const api = {
+  settings: async (): Promise<ShopSettings> => {
+    return loadSettings();
+  },
+
+  updateSettings: (settings: ShopSettings): ShopSettings => {
+    saveSettings(settings);
+    return settings;
+  },
+
+  services: async (): Promise<Service[]> => {
+    try {
+      if (!USE_MOCKS) {
+        const backendServices = await fetchJson<Service[]>("/services");
+        if (Array.isArray(backendServices) && backendServices.length > 0) {
+          return backendServices;
+        }
+      }
+      return loadCustomServices();
+    } catch {
+      return loadCustomServices();
+    }
+  },
+
+  createService: (service: Omit<Service, "id">): Service => {
+    const services = loadCustomServices();
+    const newService: Service = {
+      ...service,
+      id: crypto.randomUUID(),
+    };
+    services.push(newService);
+    saveCustomServices(services);
+    return newService;
+  },
+
+  updateService: (id: string, updates: Partial<Service>): Service => {
+    const services = loadCustomServices();
+    const index = services.findIndex((s) => s.id === id);
+    if (index === -1) throw new Error("Service not found");
+    services[index] = { ...services[index], ...updates };
+    saveCustomServices(services);
+    return services[index];
+  },
+
+  deleteService: (id: string): void => {
+    const services = loadCustomServices();
+    const filtered = services.filter((s) => s.id !== id);
+    saveCustomServices(filtered);
+  },
+
+  staff: async (): Promise<Staff[]> => {
+    try {
+      if (!USE_MOCKS) {
+        const backendStaff = await fetchJson<Staff[]>("/staff");
+        if (Array.isArray(backendStaff) && backendStaff.length > 0) {
+          return backendStaff;
+        }
+      }
+      return loadCustomStaff();
+    } catch {
+      return loadCustomStaff();
+    }
+  },
+
+  createStaff: (staffData: { name: string; phone_number: string; bio: string; specialties: string[]; chair_number: number; color: string; working_hours: Staff["working_hours"] }): Staff => {
+    const staffList = loadCustomStaff();
+    const newStaff: Staff = {
+      id: crypto.randomUUID(),
+      user: {
+        id: crypto.randomUUID(),
+        name: staffData.name,
+        phone_number: staffData.phone_number,
+        role: "STAFF",
+      },
+      bio: staffData.bio,
+      specialties: staffData.specialties,
+      chair_number: staffData.chair_number,
+      color: staffData.color,
+      working_hours: staffData.working_hours,
+    };
+    staffList.push(newStaff);
+    saveCustomStaff(staffList);
+    return newStaff;
+  },
+
+  updateStaff: (id: string, updates: Partial<Pick<Staff, "chair_number" | "color" | "working_hours">> & { name?: string; phone_number?: string; bio?: string; specialties?: string[] }): Staff => {
+    const staffList = loadCustomStaff();
+    const index = staffList.findIndex((s) => s.id === id);
+    if (index === -1) throw new Error("Staff not found");
+    const existing = staffList[index];
+    staffList[index] = {
+      ...existing,
+      user: {
+        ...existing.user,
+        name: updates.name ?? existing.user.name,
+        phone_number: updates.phone_number ?? existing.user.phone_number,
+      },
+      bio: updates.bio !== undefined ? updates.bio : existing.bio,
+      specialties: updates.specialties ?? existing.specialties,
+      chair_number: updates.chair_number ?? existing.chair_number,
+      color: updates.color ?? existing.color,
+      working_hours: updates.working_hours ?? existing.working_hours,
+    };
+    saveCustomStaff(staffList);
+    return staffList[index];
+  },
+
+  deleteStaff: (id: string): void => {
+    const staffList = loadCustomStaff();
+    const filtered = staffList.filter((s) => s.id !== id);
+    saveCustomStaff(filtered);
+  },
+
+  availability: async (staffId: string, serviceId: string, date: string): Promise<AvailabilitySlot[]> => {
+    return calculateAvailableSlots(staffId, serviceId, date);
+  },
+
+  staffTimeline: (staffId: string, date: string, durationMinutes = 30): StaffTimeline => {
+    return calculateStaffTimeline(staffId, date, durationMinutes);
+  },
+
+  allStaffTimelines: (date: string, durationMinutes = 30): StaffTimeline[] => {
+    return loadCustomStaff().map((staff) => calculateStaffTimeline(staff.id, date, durationMinutes));
+  },
+
+  dailySchedule: async (date: string, staffIdFilter?: string): Promise<{ date: string; appointments: Appointment[] }> => {
+    return calculateDailySchedule(date, staffIdFilter);
+  },
+
+  book: (payload: BookingPayload) =>
+    withFallback(
+      () =>
+        fetchJson<Appointment>("/appointments/book", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }),
+      () => {
+        const service = payload.service_id
+          ? (mockServices.find((s) => s.id === payload.service_id) ?? 
+             (payload.service_id === CONSULTATION_SERVICE.id ? CONSULTATION_SERVICE : mockServices[0]))
+          : CONSULTATION_SERVICE;
+        const startDate = new Date(payload.start_time);
+        const endDate = new Date(startDate.getTime() + service.duration_minutes * 60000);
+
+        const store = loadStore();
+
+        // Check if slot is already occupied
+        const conflict = store.find((a) => {
+          if (a.staff_id !== payload.staff_id) return false;
+          if (a.status === "DECLINED" || a.status === "CANCELLED") return false;
+          const aStart = new Date(a.start_time).getTime();
+          const aEnd = new Date(a.end_time).getTime();
+          return startDate.getTime() < aEnd && endDate.getTime() > aStart;
+        });
+
+        if (conflict) {
+          throw new Error("This slot is already booked or completed. Please choose another time.");
+        }
+
+        // Check if in past
+        if (startDate.getTime() < Date.now()) {
+          throw new Error("Cannot book an appointment in the past.");
+        }
+
+        const newAppointment: Appointment = {
+          id: crypto.randomUUID(),
+          customer: {
+            id: crypto.randomUUID(),
+            name: payload.name,
+            phone_number: payload.phone,
+            role: "CUSTOMER",
+          },
+          staff_id: payload.staff_id,
+          service,
+          start_time: payload.start_time,
+          end_time: endDate.toISOString(),
+          status: "PENDING",
+          notes: payload.notes ?? null,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+
+        store.push(newAppointment);
+        saveStore(store, { type: "BOOKING_CREATED", appointment: newAppointment });
+
+        return newAppointment;
+      },
+    ),
+
+  customerAppointments: (phoneNumber: string) => {
+    const store = loadStore();
+    return store.filter(
+      (a) =>
+        a.customer.phone_number.replace(/\D/g, "") ===
+        phoneNumber.replace(/\D/g, ""),
+    );
+  },
+
+
+  updateAppointmentStatus: (id: string, status: AppointmentStatus) =>
+    withFallback(
+      () =>
+        fetchJson<Appointment>(`/admin/appointments/${id}/status`, {
+          method: "PATCH",
+          headers: authHeaders(),
+          body: JSON.stringify({ status }),
+        }),
+      () => {
+        const store = loadStore();
+        const index = store.findIndex((a) => a.id === id);
+        if (index === -1) {
+          throw new Error("Appointment not found");
+        }
+        store[index] = {
+          ...store[index],
+          status,
+          updated_at: new Date().toISOString(),
+        };
+        saveStore(store, { type: "APPOINTMENT_UPDATED", appointment: store[index] });
+        return store[index];
+      },
+    ),
+
+  setManualBusy: (payload: ManualBusyPayload): Appointment => {
+    const store = loadStore();
+    const now = new Date();
+    const endDate = new Date(now.getTime() + payload.duration_minutes * 60000);
+
+    // Check for conflicts
+    const conflict = store.find((a) => {
+      if (a.staff_id !== payload.staff_id) return false;
+      if (a.status === "DECLINED" || a.status === "CANCELLED") return false;
+      const aStart = new Date(a.start_time).getTime();
+      const aEnd = new Date(a.end_time).getTime();
+      return now.getTime() < aEnd && endDate.getTime() > aStart;
+    });
+
+    if (conflict) {
+      throw new Error("There is already a booking during this time. Cannot set busy.");
+    }
+
+    const walkInService: Service = {
+      ...WALK_IN_SERVICE,
+      duration_minutes: payload.duration_minutes,
+    };
+
+    const newAppointment: Appointment = {
+      id: crypto.randomUUID(),
+      customer: {
+        id: crypto.randomUUID(),
+        name: payload.customer_name?.trim() || "Walk-in Customer",
+        phone_number: "N/A",
+        role: "CUSTOMER",
+      },
+      staff_id: payload.staff_id,
+      service: walkInService,
+      start_time: now.toISOString(),
+      end_time: endDate.toISOString(),
+      status: "CONFIRMED",
+      notes: payload.notes?.trim() || `Walk-in: ${payload.duration_minutes} min session`,
+      created_at: now.toISOString(),
+      updated_at: now.toISOString(),
+    };
+
+    store.push(newAppointment);
+    saveStore(store, { type: "BOOKING_CREATED", appointment: newAppointment });
+    return newAppointment;
+  },
+};
+
+export function formatMoney(value: string) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+  }).format(Number(value));
+}
+
+export function formatTime(value: string) {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
+export function formatDateTime(value: string) {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
+export function dateKey(value: Date) {
+  return getISTDateString(value);
+}

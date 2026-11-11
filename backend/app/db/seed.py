@@ -1,0 +1,93 @@
+import asyncio
+from datetime import time
+
+from sqlalchemy import select
+
+from app.db.base import Base
+from app.db.session import AsyncSessionLocal, engine
+from app.models.entities import Service, StaffProfile, StaffSchedule, User
+from app.models.enums import UserRole
+
+
+SERVICES = [
+    ("Korean Layered Flow", 40, "38.00", "Soft scissor-textured layered flow with natural drape, curtain fringe, and weightless volume."),
+    ("High Skin Fade", 30, "32.00", "Crisp foil-shaver razor skin fade on sides with sharp symmetry and precision edge lineup."),
+    ("Low Fade with Fringes", 35, "35.00", "Subtle low drop fade paired with textured messy forward fringe and temple blending."),
+    ("Classic Low Taper", 30, "30.00", "Tailored neckline and sideburns taper preserving natural volume and shape on top."),
+    ("Modern Spiky Texture", 30, "32.00", "Defined piecey texture styled upward with matte clay and graduated mid-fade contrast."),
+    ("Executive Pompadour", 45, "42.00", "Sweeping high-volume classic pompadour with immaculate razor side parting and polish."),
+    ("Messy Textured Quiff", 35, "36.00", "Effortless fingers-through brushed quiff with textured crown and tapered temple transition."),
+    ("Textured French Crop", 30, "34.00", "Blunt horizontal micro-fringe with heavy point-cutting and high skin fade contrast."),
+    ("Modern Curly Mullet", 45, "44.00", "Temple taper fade with defined cascading curls and dramatic length through the nape."),
+    ("Trendy Wolf Cut", 50, "46.00", "Voluminous shaggy layers with shattered fringe and face-contouring textured silhouette."),
+    ("Precision Buzz & Lineup", 20, "24.00", "Clean uniform clipper buzz cut finished with surgical straight-razor edge and beard blend."),
+    ("Shaggy Layered Waves", 40, "38.00", "Casual relaxed scissor layers designed for wavy texture, effortless flow and feathering."),
+    ("Low Fade High Top", 35, "36.00", "Sculpted high volume on top paired with a clean graduated low fade along sides."),
+    ("Classic Mullet Flow", 40, "40.00", "Classic straight-hair mullet with feathered sideburns and full length back flow."),
+    ("Volume Brush-Up Quiff", 35, "38.00", "Dense vertical lift with blow-dried front volume and tapered side profile."),
+    ("Taper Fade with Messy Top", 35, "34.00", "Messy point-cut crown styling seamlessly blending into a tight temple and nape taper."),
+]
+
+
+STAFF = [
+    ("Ari Stone", "+15550001001", "Sharp fades, calm chair, detail-obsessed finish."),
+    ("Maya Brooks", "+15550001002", "Textured cuts, beards, and easy conversation."),
+    ("Leo Carter", "+15550001003", "Classic barbering with fast, clean execution."),
+]
+
+
+async def seed() -> None:
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    async with AsyncSessionLocal() as session:
+        existing_service = await session.scalar(select(Service).limit(1))
+        if existing_service is not None:
+            return
+
+        services = [
+            Service(name=name, duration_minutes=duration, price=price, description=description)
+            for name, duration, price, description in SERVICES
+        ]
+        session.add_all(services)
+        await session.flush()
+
+        admin = User(name="Owner Admin", phone_number="+15550000000", role=UserRole.ADMIN)
+        session.add(admin)
+
+        staff_profiles: list[StaffProfile] = []
+        for index, (name, phone, bio) in enumerate(STAFF):
+            user = User(name=name, phone_number=phone, role=UserRole.STAFF)
+            profile = StaffProfile(
+                user=user,
+                bio=bio,
+                specialties=[service.id for service in services if (index + services.index(service)) % 2 == 0],
+            )
+            staff_profiles.append(profile)
+            session.add(profile)
+
+        await session.flush()
+        for profile in staff_profiles:
+            for weekday in range(6):
+                session.add(
+                    StaffSchedule(
+                        staff_id=profile.id,
+                        day_of_week=weekday,
+                        start_time=time(9, 0),
+                        end_time=time(19, 0),
+                    )
+                )
+                session.add(
+                    StaffSchedule(
+                        staff_id=profile.id,
+                        day_of_week=weekday,
+                        start_time=time(13, 0),
+                        end_time=time(13, 30),
+                        is_off=True,
+                    )
+                )
+        await session.commit()
+
+
+if __name__ == "__main__":
+    asyncio.run(seed())

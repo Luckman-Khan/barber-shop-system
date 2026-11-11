@@ -1,0 +1,1154 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
+
+import Image from "next/image";
+import Link from "next/link";
+import {
+  CalendarDays,
+  Check,
+  ChevronRight,
+  Clock3,
+  Loader2,
+  Scissors,
+  Sparkles,
+  UserRound,
+  CheckCircle2,
+  AlertCircle,
+  Search,
+  Maximize2,
+  X,
+  Tag,
+  Zap,
+  Shield,
+  MessageSquare,
+} from "lucide-react";
+
+import {
+  api,
+  calculateAvailableSlots,
+  CONSULTATION_SERVICE,
+  formatMoney,
+  formatTime,
+  formatDateTime,
+  getAvailableDateOptions,
+  loadStore,
+  mockServices,
+  mockStaff,
+  playNotificationChime,
+  type Appointment,
+  type RealtimeEvent,
+  type Service,
+} from "@/lib/api";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Card, CardContent } from "@/components/ui/card";
+
+const steps = [
+  { label: "Hairstyle", icon: Scissors },
+  { label: "Master Barber", icon: UserRound },
+  { label: "Time Slot", icon: CalendarDays },
+  { label: "Confirm", icon: Check },
+];
+
+const mockTestPersonas = [
+  { name: "Noah Perez", phone: "+15550101010", notes: "Regular client, taper fade" },
+  { name: "Alex Rivera", phone: "+15550102020", notes: "Keep length on crown, clean edge" },
+  { name: "Jordan Smith", phone: "+15550103030", notes: "Textured crop with low drop fade" },
+  { name: "Marcus Ray", phone: "+15550104040", notes: "Korean layered flow with curtain drape" },
+];
+
+export function CustomerBooking() {
+  const searchParams = useSearchParams();
+
+  const queryClient = useQueryClient();
+
+  const dateOptions = useMemo(() => getAvailableDateOptions(), []);
+
+  const paramStaff = searchParams.get("staff");
+  const paramDate = searchParams.get("date");
+  const paramTime = searchParams.get("time");
+  const paramService = searchParams.get("service");
+
+  const [step, setStep] = useState<number>(() => (paramTime ? 3 : 0));
+  const [selectedServiceId, setSelectedServiceId] = useState<string | null>(() => paramService);
+  const [selectedStaffId, setSelectedStaffId] = useState<string | null>(() => paramStaff);
+  const [selectedDate, setSelectedDate] = useState<string>(() => paramDate || dateOptions[0].date);
+  const [slot, setSlot] = useState<string | null>(() => paramTime);
+
+  // Hairstyle filter & search
+  const [activeCategory, setActiveCategory] = useState<string>("All");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [previewHairstyle, setPreviewHairstyle] = useState<Service | null>(null);
+
+  const [customer, setCustomer] = useState({
+    name: "Noah Perez",
+    phone: "+15550101010",
+    notes: "",
+  });
+  const [appointment, setAppointment] = useState<Appointment | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Real-time synchronization: listen for barber accepting/confirming this booking
+  useEffect(() => {
+    if (!appointment) return;
+
+    const handleRealtime = (e: Event) => {
+      const customEvt = e as CustomEvent<RealtimeEvent>;
+      const detail = customEvt.detail;
+      if (!detail) return;
+
+      if (detail.type === "APPOINTMENT_UPDATED" && detail.appointment.id === appointment.id) {
+        setAppointment(detail.appointment);
+        if (detail.appointment.status === "CONFIRMED") {
+          playNotificationChime();
+        }
+      }
+    };
+
+    const handleDataUpdate = () => {
+      const store = loadStore();
+      const updated = store.find((a) => a.id === appointment.id);
+      if (updated && updated.status !== appointment.status) {
+        setAppointment(updated);
+        if (updated.status === "CONFIRMED") {
+          playNotificationChime();
+        }
+      }
+    };
+
+    window.addEventListener("barber_realtime_event", handleRealtime);
+    window.addEventListener("barber_data_updated", handleDataUpdate);
+
+    return () => {
+      window.removeEventListener("barber_realtime_event", handleRealtime);
+      window.removeEventListener("barber_data_updated", handleDataUpdate);
+    };
+  }, [appointment]);
+
+  const services = useQuery({
+    queryKey: ["services"],
+    queryFn: api.services,
+    initialData: mockServices,
+  });
+
+  const staffMembers = useQuery({
+    queryKey: ["staff"],
+    queryFn: api.staff,
+    initialData: mockStaff,
+  });
+
+  const activeServicesList = useMemo(() => {
+    if (services.data && services.data.length > 0) return services.data;
+    return mockServices;
+  }, [services.data]);
+
+  const activeStaffList = useMemo(() => {
+    if (staffMembers.data && staffMembers.data.length > 0) return staffMembers.data;
+    return mockStaff;
+  }, [staffMembers.data]);
+
+  const isConsultation = selectedServiceId === CONSULTATION_SERVICE.id;
+
+  const service = useMemo(() => {
+    if (selectedServiceId === CONSULTATION_SERVICE.id) {
+      return CONSULTATION_SERVICE;
+    }
+    if (selectedServiceId) {
+      return activeServicesList.find((s) => s.id === selectedServiceId) ?? activeServicesList[0];
+    }
+    return activeServicesList[0] ?? null;
+  }, [activeServicesList, selectedServiceId]);
+
+  const staff = useMemo(() => {
+    if (selectedStaffId) {
+      return activeStaffList.find((s) => s.id === selectedStaffId) ?? activeStaffList[0];
+    }
+    return activeStaffList[0] ?? null;
+  }, [activeStaffList, selectedStaffId]);
+
+  const currentStaffId = selectedStaffId || activeStaffList[0]?.id;
+  const currentServiceId = selectedServiceId || activeServicesList[0]?.id;
+
+  // Instant 0ms synchronous availability calculation in IST
+  const availableSlots = useMemo(() => {
+    if (!currentStaffId || !selectedDate) return [];
+    // For consultation (no service selected), use consultation service for 30-min slot calculation
+    const effectiveServiceId = currentServiceId || CONSULTATION_SERVICE.id;
+    return calculateAvailableSlots(currentStaffId, effectiveServiceId, selectedDate);
+  }, [currentStaffId, currentServiceId, selectedDate]);
+
+  const categories = useMemo(() => {
+    const cats = new Set<string>();
+    activeServicesList.forEach((s) => {
+      if (s.category) cats.add(s.category);
+    });
+    return ["All", ...Array.from(cats)];
+  }, [activeServicesList]);
+
+  const filteredServices = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return activeServicesList.filter((item) => {
+      const matchesCategory =
+        activeCategory === "All" || item.category === activeCategory;
+      const matchesSearch =
+        !query ||
+        item.name.toLowerCase().includes(query) ||
+        item.description.toLowerCase().includes(query) ||
+        (item.category && item.category.toLowerCase().includes(query)) ||
+        item.tags?.some((t) => t.toLowerCase().includes(query));
+      return Boolean(matchesCategory && matchesSearch);
+    });
+  }, [activeServicesList, activeCategory, searchQuery]);
+
+  const booking = useMutation({
+    mutationFn: api.book,
+    onSuccess: (created) => {
+      setAppointment(created);
+      setErrorMessage(null);
+      setStep(4);
+      queryClient.invalidateQueries({ queryKey: ["availability"] });
+    },
+    onError: (err: Error) => {
+      setErrorMessage(err.message || "Failed to complete booking. Please try another slot.");
+    },
+  });
+
+  const submitBooking = () => {
+    const activeService = service || activeServicesList[0];
+    const activeStaffMember = staff || activeStaffList[0];
+    if (!slot || !customer.name.trim() || !customer.phone.trim()) return;
+    setErrorMessage(null);
+    booking.mutate({
+      name: customer.name.trim(),
+      phone: customer.phone.trim(),
+      service_id: activeService.id,
+      staff_id: activeStaffMember.id,
+      start_time: slot,
+      notes: isConsultation
+        ? (customer.notes.trim() ? `[Consultation] ${customer.notes.trim()}` : "Consultation — service to be discussed at the shop")
+        : (customer.notes.trim() || undefined),
+    });
+  };
+
+  const handleTestAutofill = (persona: typeof mockTestPersonas[0]) => {
+    setCustomer({
+      name: persona.name,
+      phone: persona.phone,
+      notes: persona.notes,
+    });
+  };
+
+  return (
+    <main className="min-h-screen pb-16">
+      {/* ─── Hero Section (Matching Demo Design) ─── */}
+      <section className="relative overflow-hidden border-b border-zinc-800 bg-[#0d1117] py-14 sm:py-20 text-center">
+        <div className="mx-auto max-w-4xl px-4 sm:px-6 flex flex-col items-center">
+          {/* Circular Scissors Emblem */}
+          <div className="h-20 w-20 sm:h-24 sm:w-24 rounded-full bg-[#1c1e24] border-2 border-orange-500/30 flex items-center justify-center text-orange-500 shadow-2xl shadow-orange-500/20 mb-6">
+            <Scissors className="h-10 w-10 sm:h-12 sm:w-12 rotate-[-45deg]" />
+          </div>
+
+          {/* Big Bold Headline */}
+          <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight text-white uppercase font-sans">
+            BARBER<span className="text-[#FF5722]">SHOP</span>
+          </h1>
+
+          {/* Subtitles */}
+          <p className="mt-3 text-sm sm:text-base text-zinc-400 font-medium tracking-wide">
+            Get the Best Haircut Here
+          </p>
+
+          <p className="mt-1 text-base sm:text-xl font-semibold text-zinc-200 max-w-lg">
+            Professional grooming services tailored just for you
+          </p>
+
+          {/* Hero CTAs */}
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
+            <Button
+              onClick={() => {
+                setStep(0);
+                const el = document.getElementById("booking-wizard");
+                el?.scrollIntoView({ behavior: "smooth" });
+              }}
+              className="h-12 px-8 bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-sm rounded-xl shadow-lg shadow-orange-500/30 transition-transform active:scale-95"
+            >
+              Book Now
+            </Button>
+
+            <Link href="/login">
+              <Button
+                variant="outline"
+                className="h-12 px-6 border-zinc-700 hover:border-orange-500 text-zinc-300 hover:text-white bg-transparent text-sm font-semibold rounded-xl gap-2 transition-colors"
+              >
+                <Shield className="h-4 w-4 text-orange-400" />
+                Staff Portal
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* ─── Booking Flow ─── */}
+      <div id="booking-wizard" className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
+        {/* Step Progress Bar */}
+        {step < 4 && (
+          <div className="mb-10 flex items-center justify-between max-w-2xl mx-auto px-2">
+            {steps.map((s, index) => {
+              const StepIcon = s.icon;
+              const isCompleted = index < step;
+              const isActive = index === step;
+
+              return (
+                <div key={s.label} className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={index > step}
+                    onClick={() => index < step && setStep(index)}
+                    className={`flex items-center gap-2 text-xs font-semibold transition-all ${
+                      isActive
+                        ? "text-orange-400"
+                        : isCompleted
+                        ? "text-zinc-300 hover:text-white cursor-pointer"
+                        : "text-zinc-600 cursor-not-allowed"
+                    }`}
+                  >
+                    <div
+                      className={`h-9 w-9 rounded-full flex items-center justify-center font-bold text-xs transition-all ${
+                        isActive
+                          ? "bg-[#FF5722] text-white ring-4 ring-orange-500/20 shadow-md shadow-orange-500/30"
+                          : isCompleted
+                          ? "bg-emerald-500/20 border border-emerald-500/40 text-emerald-300"
+                          : "bg-zinc-900 border border-zinc-800 text-zinc-600"
+                      }`}
+                    >
+                      {isCompleted ? <Check className="h-4 w-4" /> : <StepIcon className="h-4 w-4" />}
+                    </div>
+                    <span className="hidden sm:inline">{s.label}</span>
+                  </button>
+                  {index < steps.length - 1 && (
+                    <div
+                      className={`h-0.5 w-6 sm:w-12 mx-1 transition-colors ${
+                        index < step ? "bg-emerald-500/50" : "bg-zinc-800"
+                      }`}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className="mb-6 p-4 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-sm flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 text-rose-400" />
+              <span>{errorMessage}</span>
+            </div>
+            <button onClick={() => setErrorMessage(null)} className="text-xs text-rose-300/70 hover:text-white">
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Step 0: Choose Hairstyle */}
+        {step === 0 && (
+          <div className="space-y-6">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-bold text-zinc-100 font-sans">Step 1: Choose Your Hairstyle</h2>
+                <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
+                  Select your desired haircut look from our curated hairstyle collection.
+                </p>
+              </div>
+
+              {/* Search bar */}
+              <div className="relative w-full md:w-72">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search fade, crop, mullet, wolf..."
+                  className="w-full h-10 pl-9 pr-4 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-hidden focus:border-orange-500"
+                />
+              </div>
+            </div>
+
+            {/* Category Filter Pills */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setActiveCategory(cat)}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+                    activeCategory === cat
+                      ? "bg-[#FF5722] text-white shadow-md shadow-orange-500/20 font-bold"
+                      : "bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            {/* Hairstyles Grid (Clean: Top Face Framing, Name, Price, Time) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+              {/* Skip Service — Consultation Card */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedServiceId(CONSULTATION_SERVICE.id);
+                  setStep(1);
+                }}
+                className={`group rounded-2xl border overflow-hidden transition-all duration-200 flex flex-col justify-between relative text-left ${
+                  isConsultation
+                    ? "border-violet-500 ring-2 ring-violet-500/50 shadow-xl shadow-violet-500/15 bg-violet-950/30"
+                    : "border-dashed border-zinc-700 hover:border-violet-500/60 hover:bg-violet-950/10 bg-zinc-900/40"
+                }`}
+              >
+                <div className="relative aspect-[3/4] w-full bg-gradient-to-br from-violet-950/60 via-zinc-950 to-zinc-900 overflow-hidden flex flex-col items-center justify-center gap-3 p-6">
+                  <div className="h-16 w-16 rounded-2xl bg-violet-500/20 border-2 border-violet-500/40 flex items-center justify-center text-violet-400 shadow-xl">
+                    <MessageSquare className="h-8 w-8" />
+                  </div>
+                  <div className="text-center space-y-1">
+                    <span className="text-lg font-bold text-violet-300 block">Skip Selection</span>
+                    <span className="text-xs text-zinc-400 block leading-relaxed max-w-[200px]">
+                      I&apos;ll discuss my desired hairstyle with the barber at the shop
+                    </span>
+                  </div>
+                  <Badge className="bg-violet-500/20 text-violet-300 border-violet-500/40 text-[10px] font-bold mt-2">
+                    <MessageSquare className="h-2.5 w-2.5 mr-1" />
+                    Open Consultation
+                  </Badge>
+                </div>
+                <div className="p-4 space-y-3">
+                  <h3 className="font-bold text-base text-violet-300 truncate">
+                    Consultation — Discuss with Barber
+                  </h3>
+                  <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-1.5 text-zinc-400 font-medium">
+                      <Clock3 className="h-3.5 w-3.5 text-violet-400" />
+                      <span>30 min slot</span>
+                    </div>
+                    <span className="text-violet-400 font-semibold flex items-center gap-1">
+                      {isConsultation ? "Selected" : "Choose"}
+                      <ChevronRight className="h-3 w-3" />
+                    </span>
+                  </div>
+                </div>
+              </button>
+
+              {filteredServices.map((item) => {
+                const isSelected = service?.id === item.id;
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`group rounded-2xl border overflow-hidden transition-all duration-200 flex flex-col justify-between relative bg-zinc-900/70 hover:shadow-xl ${
+                      isSelected
+                        ? "border-orange-500 ring-2 ring-orange-500/50 shadow-xl shadow-orange-500/15 scale-[1.01]"
+                        : "border-zinc-800 hover:border-zinc-700 hover:bg-zinc-900/95"
+                    }`}
+                  >
+                    {/* Image Preview Container (Standardized 3:4 Portrait Framing) */}
+                    <div
+                      className="relative aspect-[3/4] w-full bg-zinc-950 overflow-hidden cursor-pointer"
+                      onClick={() => setPreviewHairstyle(item)}
+                    >
+                      {item.image_url ? (
+                        <Image
+                          src={item.image_url}
+                          alt={item.name}
+                          fill
+                          unoptimized
+                          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                          className="object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="h-full w-full flex items-center justify-center text-zinc-600 bg-zinc-900">
+                          <Scissors className="h-10 w-10" />
+                        </div>
+                      )}
+
+                      {/* Top & Bottom Gradient for Clean Contrast */}
+                      <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/90 via-transparent to-black/30 pointer-events-none" />
+
+                      {/* Category Badge & Expand Button */}
+                      <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between pointer-events-none">
+                        {item.category && (
+                          <Badge className="bg-zinc-950/85 backdrop-blur-md text-orange-400 border-zinc-800 text-[10px] pointer-events-auto">
+                            {item.category}
+                          </Badge>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPreviewHairstyle(item);
+                          }}
+                          className="h-8 w-8 rounded-full bg-zinc-950/85 backdrop-blur-md text-zinc-300 hover:text-white hover:bg-orange-500 hover:text-white flex items-center justify-center transition-all pointer-events-auto shadow-lg"
+                          title="Expand full photo & details"
+                        >
+                          <Maximize2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Price Tag Overlay */}
+                      <div className="absolute bottom-2.5 right-2.5 font-mono text-sm font-bold bg-zinc-950/90 px-2.5 py-1 rounded-lg text-orange-400 border border-zinc-800 shadow-md">
+                        {formatMoney(item.price)}
+                      </div>
+                    </div>
+
+                    {/* Card Details: Name, Time, and Clean Action (No Description) */}
+                    <div className="p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3
+                          onClick={() => setPreviewHairstyle(item)}
+                          className="font-bold text-base text-zinc-100 group-hover:text-orange-400 transition-colors truncate cursor-pointer"
+                          title={item.name}
+                        >
+                          {item.name}
+                        </h3>
+                      </div>
+
+                      <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-xs">
+                        <div className="flex items-center gap-1.5 text-zinc-400 font-medium">
+                          <Clock3 className="h-3.5 w-3.5 text-orange-400" />
+                          <span>{item.duration_minutes} mins</span>
+                        </div>
+
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setSelectedServiceId(item.id);
+                            setStep(1);
+                          }}
+                          className={`h-8 text-xs font-bold gap-1 px-3.5 ${
+                            isSelected
+                              ? "bg-orange-500 text-white shadow-md shadow-orange-500/20"
+                              : "bg-[#FF5722] hover:bg-[#F4511E] text-white shadow-md shadow-orange-500/20"
+                          }`}
+                        >
+                          {isSelected ? "Selected" : "Select"}
+                          <ChevronRight className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Step 1: Choose Master Barber */}
+        {step === 1 && (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-xl font-bold text-zinc-100 font-sans">Step 2: Select Master Barber</h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  {isConsultation ? (
+                    <>Chosen: <strong className="text-violet-400">Consultation — Discuss at Shop</strong> (30 min slot • Price TBD)</>
+                  ) : (
+                    <>Chosen Look: <strong className="text-orange-400">{service?.name}</strong> ({service?.duration_minutes} mins • {service ? formatMoney(service.price) : ""})</>
+                  )}
+                </p>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setStep(0)} className="text-xs text-zinc-400">
+                Change Hairstyle
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {activeStaffList.map((item) => {
+                const isSelected = staff?.id === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedStaffId(item.id);
+                      setStep(2);
+                    }}
+                    className={`p-5 rounded-2xl border text-left transition-all duration-200 flex flex-col justify-between group relative ${
+                      isSelected
+                        ? "bg-orange-500/15 border-orange-500 ring-2 ring-orange-500/40 shadow-xl shadow-orange-500/10"
+                        : "bg-zinc-900/60 border-zinc-800 hover:bg-zinc-900 hover:border-zinc-700"
+                    }`}
+                  >
+                    <div className="flex items-start gap-3.5">
+                      <div className="h-12 w-12 rounded-xl bg-gradient-to-tr from-[#FF5722] to-orange-700 flex items-center justify-center font-bold text-white shadow-md">
+                        {item.user.name.charAt(0)}
+                      </div>
+                      <div>
+                        <span className="font-bold text-base text-zinc-100 group-hover:text-orange-400 transition-colors block">
+                          {item.user.name}
+                        </span>
+                        <Badge variant="outline" className="border-zinc-700 text-[10px] text-zinc-400 mt-1">
+                          Master Barber
+                        </Badge>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-zinc-400 mt-3 leading-relaxed">
+                      {item.bio}
+                    </p>
+
+                    <div className="mt-4 pt-3 border-t border-zinc-800/80 flex items-center justify-between text-xs">
+                      <span className="text-emerald-400 font-medium">Available next 6 days</span>
+                      <span className="text-orange-400 font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+                        Choose <ChevronRight className="h-3 w-3" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Step 2: Pick Date & Time (Slots Load Instantly with 0ms delay) */}
+        {step === 2 && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <h2 className="text-xl font-bold text-zinc-100 font-sans">Step 3: Pick Date & Time</h2>
+                <p className="text-xs text-zinc-400">
+                  With <strong className="text-zinc-200">{staff?.user.name}</strong> for{" "}
+                  {isConsultation ? (
+                    <strong className="text-violet-400">Consultation — Discuss at Shop</strong>
+                  ) : (
+                    <strong className="text-orange-400">{service?.name}</strong>
+                  )}
+                   • Timezone: IST (UTC+5:30)
+                </p>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setStep(1)} className="text-xs text-zinc-400 self-start sm:self-auto">
+                Change Barber
+              </Button>
+            </div>
+
+            {/* 6-Day Horizon Selector */}
+            <div>
+              <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400 block mb-2">
+                Available Dates (Next 6 Days Only)
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
+                {dateOptions.map((opt) => {
+                  const isSelected = selectedDate === opt.date;
+                  return (
+                    <button
+                      key={opt.date}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDate(opt.date);
+                        setSlot(null);
+                      }}
+                      className={`p-3 rounded-xl border text-left transition-all ${
+                        isSelected
+                          ? "bg-orange-500/15 border-orange-500 text-orange-200 shadow-md ring-1 ring-orange-500/50"
+                          : "bg-zinc-900/60 border-zinc-800 text-zinc-300 hover:bg-zinc-800 hover:border-zinc-700"
+                      }`}
+                    >
+                      <div className="text-[11px] font-semibold text-zinc-400 flex items-center justify-between">
+                        <span>{opt.dayName}</span>
+                        {opt.isToday && (
+                          <span className="text-[9px] bg-orange-500/20 text-orange-400 px-1 rounded uppercase font-bold">
+                            Today
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 font-mono text-xs sm:text-sm font-semibold tracking-tight text-zinc-100">
+                        {opt.label.split("(")[0].trim()}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Slots Grid (Automatically Loaded Instantly in IST) */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Open Slots on {selectedDate} (IST)
+                </label>
+                <span className="text-xs text-zinc-500 font-mono">
+                  {availableSlots.length} slots available
+                </span>
+              </div>
+
+              {availableSlots.length > 0 ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                  {availableSlots.map((item) => {
+                    const isSelected = slot === item.start_time;
+                    return (
+                      <button
+                        key={item.start_time}
+                        type="button"
+                        onClick={() => setSlot(item.start_time)}
+                        className={`p-3 rounded-xl border text-center transition-all font-mono text-xs font-semibold flex flex-col items-center justify-center gap-1 ${
+                          isSelected
+                            ? "bg-[#FF5722] text-white border-orange-400 shadow-lg shadow-orange-500/30 ring-2 ring-orange-400 scale-[1.02]"
+                            : "bg-emerald-950/40 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500 hover:text-zinc-950 hover:border-emerald-400"
+                        }`}
+                      >
+                        <div className="flex items-center gap-1">
+                          <Clock3 className="h-3.5 w-3.5" />
+                          <span>{formatTime(item.start_time)}</span>
+                        </div>
+                        <span className="text-[10px] opacity-80 font-sans">
+                          {service?.duration_minutes}m slot
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <Card className="border-zinc-800 bg-zinc-900/40 text-center py-8">
+                  <CardContent className="space-y-2">
+                    <AlertCircle className="h-6 w-6 text-zinc-500 mx-auto" />
+                    <p className="text-sm font-semibold text-zinc-300">
+                      No open slots remaining for {staff?.user.name} on this day.
+                    </p>
+                    <p className="text-xs text-zinc-500">
+                      Earlier slots are in the past or booked. Please choose another date or barber.
+                    </p>
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+
+            {slot && (
+              <div className="flex justify-end pt-4 border-t border-zinc-800">
+                <Button
+                  onClick={() => setStep(3)}
+                  className="bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-xs gap-1.5 px-6 shadow-md shadow-orange-500/20"
+                >
+                  Continue to Details
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Step 3: Customer Details & Confirmation + 1-Click Test Autofill */}
+        {step === 3 && (
+          <div className="space-y-6 max-w-2xl mx-auto">
+            <div>
+              <h2 className="text-xl font-bold text-zinc-100 font-sans">Step 4: Confirm Booking</h2>
+              <p className="text-xs text-zinc-400">Review your appointment details and submit.</p>
+            </div>
+
+            {/* Summary Card with Hairstyle Preview */}
+            <Card className={`border-orange-500/40 bg-gradient-to-br shadow-xl overflow-hidden ${
+              isConsultation
+                ? "from-zinc-900 via-zinc-900 to-violet-950/20 border-violet-500/40"
+                : "from-zinc-900 via-zinc-900 to-orange-950/20"
+            }`}>
+              <CardContent className="p-5 space-y-4">
+                <div className="flex items-center gap-4 pb-4 border-b border-zinc-800">
+                  {isConsultation ? (
+                    <div className="h-16 w-16 rounded-xl bg-violet-500/20 border border-violet-500/40 flex items-center justify-center text-violet-400 shrink-0">
+                      <MessageSquare className="h-7 w-7" />
+                    </div>
+                  ) : service?.image_url ? (
+                    <div className="relative h-16 w-16 rounded-xl overflow-hidden border border-zinc-700 shrink-0">
+                      <Image
+                        src={service.image_url}
+                        alt={service.name}
+                        fill
+                        unoptimized
+                        className="object-cover"
+                      />
+                    </div>
+                  ) : null}
+
+                  <div className="flex-1 min-w-0">
+                    <div className={`text-xs font-semibold uppercase tracking-wider ${
+                      isConsultation ? "text-violet-400" : "text-orange-400"
+                    }`}>
+                      {isConsultation ? "Open Consultation" : "Selected Look"}
+                    </div>
+                    <div className="text-lg font-bold text-zinc-100 truncate">{service?.name}</div>
+                    <div className="text-xs text-zinc-400">
+                      {isConsultation
+                        ? "Service to be discussed at the shop • 30 min slot"
+                        : `${service?.category} • ${service?.duration_minutes} mins`}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xs text-zinc-400">Price</div>
+                    <div className={`text-lg font-mono font-bold ${
+                      isConsultation ? "text-violet-400" : "text-orange-400"
+                    }`}>
+                      {isConsultation ? "TBD" : (service ? formatMoney(service.price) : "")}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <span className="text-zinc-400 block">Master Barber</span>
+                    <span className="font-semibold text-zinc-200">{staff?.user.name}</span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-400 block">Date & Time (IST)</span>
+                    <span className="font-semibold text-zinc-200 font-mono">
+                      {slot ? formatDateTime(slot) : ""} IST
+                    </span>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Quick 1-Click Testing Autofill Presets */}
+            <div className="p-4 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                  <Zap className="h-3.5 w-3.5 text-orange-400" />
+                  Quick Fill Test Personas:
+                </span>
+                <span className="text-[10px] text-zinc-500">1-click to populate details</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {mockTestPersonas.map((persona) => (
+                  <button
+                    key={persona.name}
+                    type="button"
+                    onClick={() => handleTestAutofill(persona)}
+                    className="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-orange-500/20 hover:border-orange-500/40 text-zinc-200 border border-zinc-700 transition-colors"
+                  >
+                    {persona.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Input Details */}
+            <div className="space-y-4 bg-zinc-900/50 p-5 rounded-2xl border border-zinc-800">
+              <div>
+                <Label className="text-xs text-zinc-300 block mb-1">Your Full Name</Label>
+                <Input
+                  type="text"
+                  value={customer.name}
+                  onChange={(e) => setCustomer({ ...customer, name: e.target.value })}
+                  placeholder="e.g. Noah Perez"
+                  className="bg-zinc-950 border-zinc-800 text-zinc-100"
+                  required
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs text-zinc-300 block mb-1">Phone Number</Label>
+                <Input
+                  type="tel"
+                  value={customer.phone}
+                  onChange={(e) => setCustomer({ ...customer, phone: e.target.value })}
+                  placeholder="+15550101010"
+                  className="bg-zinc-950 border-zinc-800 text-zinc-100 font-mono"
+                  required
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs text-zinc-300 block mb-1">Styling Instructions / Notes (Optional)</Label>
+                <Input
+                  type="text"
+                  value={customer.notes}
+                  onChange={(e) => setCustomer({ ...customer, notes: e.target.value })}
+                  placeholder="e.g. Keep volume on top, sharp temple fade"
+                  className="bg-zinc-950 border-zinc-800 text-zinc-100"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              <Button variant="ghost" size="sm" onClick={() => setStep(2)} className="text-xs text-zinc-400">
+                Back to Times
+              </Button>
+
+              <Button
+                onClick={submitBooking}
+                disabled={booking.isPending || !customer.name.trim() || !customer.phone.trim()}
+                className="bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-sm px-7 h-11 shadow-lg shadow-orange-500/25"
+              >
+                {booking.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Confirming...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4 mr-2" />
+                    Book Appointment
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 4: Success Screen */}
+        {step === 4 && appointment && (
+          <div className="max-w-xl mx-auto text-center space-y-6 py-8">
+            <div className={`h-16 w-16 rounded-2xl flex items-center justify-center mx-auto shadow-xl transition-all ${
+              appointment.status === "CONFIRMED"
+                ? "bg-emerald-500/25 border-2 border-emerald-400 text-emerald-300 shadow-emerald-500/30 scale-105"
+                : "bg-emerald-500/20 border-2 border-emerald-500/50 text-emerald-400 shadow-emerald-500/20"
+            }`}>
+              <CheckCircle2 className="h-8 w-8" />
+            </div>
+
+            <div>
+              {appointment.status === "CONFIRMED" ? (
+                <Badge className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 mb-2 gap-1.5 py-1 px-3 text-xs font-bold">
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  Booking Accepted & Confirmed by Barber
+                </Badge>
+              ) : (
+                <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-300 mb-2 py-1 px-3 text-xs animate-pulse">
+                  Request Sent • Awaiting Barber Confirmation
+                </Badge>
+              )}
+
+              <h2 className="text-2xl sm:text-3xl font-bold text-zinc-100 font-sans">
+                {appointment.status === "CONFIRMED" ? "You're All Set & Confirmed!" : "You're Scheduled!"}
+              </h2>
+              <p className="text-xs sm:text-sm text-zinc-400 mt-1 max-w-md mx-auto">
+                {appointment.status === "CONFIRMED"
+                  ? `Your appointment with your master barber is fully locked in and confirmed.`
+                  : appointment.service.id === CONSULTATION_SERVICE.id
+                  ? "Your consultation request has been submitted. The barber has been notified in real time."
+                  : `Your request for ${appointment.service.name} has been sent to your barber.`}
+              </p>
+            </div>
+
+            {appointment.status === "CONFIRMED" && (
+              <div className="p-4 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 animate-in zoom-in-95 duration-300 shadow-lg shadow-emerald-500/10">
+                <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
+                <span>Great news! The barber just accepted your booking. Your chair is reserved!</span>
+              </div>
+            )}
+
+            <Card className="border-zinc-800 bg-zinc-900/70 text-left p-5 space-y-3">
+              <div className="flex items-center gap-3.5 pb-3 border-b border-zinc-800">
+                {appointment.service.id === CONSULTATION_SERVICE.id ? (
+                  <div className="h-14 w-14 rounded-lg bg-violet-500/20 border border-violet-500/40 flex items-center justify-center text-violet-400 shrink-0">
+                    <MessageSquare className="h-6 w-6" />
+                  </div>
+                ) : appointment.service.image_url ? (
+                  <div className="relative h-14 w-14 rounded-lg overflow-hidden border border-zinc-700 shrink-0">
+                    <Image
+                      src={appointment.service.image_url}
+                      alt={appointment.service.name}
+                      fill
+                      unoptimized
+                      className="object-cover"
+                    />
+                  </div>
+                ) : null}
+                <div className="flex-1 min-w-0">
+                  <span className="text-sm font-bold text-zinc-100 block truncate">{appointment.service.name}</span>
+                  <span className="text-xs text-zinc-400">
+                    {appointment.service.id === CONSULTATION_SERVICE.id
+                      ? "Service to be discussed at the shop"
+                      : appointment.service.category}
+                  </span>
+                </div>
+                <span className="font-mono text-sm font-bold text-orange-400">
+                  {appointment.service.id === CONSULTATION_SERVICE.id
+                    ? "TBD"
+                    : formatMoney(appointment.service.price)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <span className="text-zinc-500 block">Customer</span>
+                  <span className="font-semibold text-zinc-200">{appointment.customer.name}</span>
+                </div>
+                <div>
+                  <span className="text-zinc-500 block">Phone</span>
+                  <span className="font-semibold text-zinc-200 font-mono">{appointment.customer.phone_number}</span>
+                </div>
+                <div>
+                  <span className="text-zinc-500 block">Time (IST)</span>
+                  <span className="font-semibold text-zinc-200 font-mono">
+                    {formatDateTime(appointment.start_time)} IST
+                  </span>
+                </div>
+                <div>
+                  <span className="text-zinc-500 block">Live Status</span>
+                  {appointment.status === "CONFIRMED" ? (
+                    <Badge className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 text-[10px] font-bold gap-1 mt-0.5">
+                      <Check className="h-3 w-3 text-emerald-400" />
+                      Accepted by Barber
+                    </Badge>
+                  ) : appointment.status === "DECLINED" ? (
+                    <Badge className="bg-rose-500/20 text-rose-300 border border-rose-500/50 text-[10px] font-bold mt-0.5">
+                      Declined
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-300 text-[10px] animate-pulse mt-0.5">
+                      Pending Acceptance...
+                    </Badge>
+                  )}
+                </div>
+              </div>
+            </Card>
+
+            <div className="flex items-center justify-center">
+              <Button
+                onClick={() => {
+                  setStep(0);
+                  setSlot(null);
+                  setAppointment(null);
+                }}
+                className="bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-sm px-8 h-11 rounded-xl shadow-lg shadow-orange-500/25"
+              >
+                Book Another Cut
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ─── Lightbox Preview Modal for Hairstyles (Full Uncropped View & Scrollable Details) ─── */}
+      {previewHairstyle && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+          onClick={() => setPreviewHairstyle(null)}
+        >
+          <div
+            className="relative max-w-4xl w-full max-h-[92vh] bg-zinc-900 border border-zinc-700/80 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col md:flex-row animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Close Button Top Right */}
+            <button
+              type="button"
+              onClick={() => setPreviewHairstyle(null)}
+              className="absolute top-3 right-3 z-20 h-9 w-9 rounded-full bg-zinc-950/80 text-zinc-300 hover:text-white hover:bg-orange-500 hover:text-white flex items-center justify-center transition-all shadow-xl border border-zinc-800"
+              title="Close preview"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            {/* Left Column: Standardized Portrait 3:4 High-Resolution Preview */}
+            <div className="relative w-full md:w-[48%] bg-zinc-950 flex items-center justify-center p-4 sm:p-6 overflow-hidden">
+              {previewHairstyle.image_url && (
+                <div className="relative aspect-[3/4] w-full max-w-[340px] sm:max-w-[380px] rounded-2xl overflow-hidden shadow-2xl border border-zinc-800 bg-zinc-900">
+                  <Image
+                    src={previewHairstyle.image_url}
+                    alt={previewHairstyle.name}
+                    fill
+                    unoptimized
+                    sizes="(max-width: 768px) 100vw, 400px"
+                    className="object-cover object-center"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Right Column: Scrollable Details & CTA */}
+            <div className="w-full md:w-[52%] p-5 sm:p-7 flex flex-col justify-between overflow-y-auto max-h-[50vh] md:max-h-[85vh] bg-zinc-900/95 space-y-5 border-t md:border-t-0 md:border-l border-zinc-800">
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    {previewHairstyle.category && (
+                      <Badge variant="outline" className="border-orange-500/40 bg-orange-500/10 text-orange-400 text-[10px] mb-1.5 font-bold">
+                        {previewHairstyle.category}
+                      </Badge>
+                    )}
+                    <h3 className="text-xl sm:text-2xl font-bold text-zinc-100 leading-snug">
+                      {previewHairstyle.name}
+                    </h3>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <div className="text-xl font-mono font-bold text-orange-400">
+                      {formatMoney(previewHairstyle.price)}
+                    </div>
+                    <div className="text-xs text-zinc-400 font-medium flex items-center justify-end gap-1 mt-0.5">
+                      <Clock3 className="h-3 w-3 text-orange-400" />
+                      {previewHairstyle.duration_minutes} mins
+                    </div>
+                  </div>
+                </div>
+
+                <div className="h-px bg-zinc-800" />
+
+                {/* Description & Styling Notes */}
+                <div className="space-y-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Cut Description & Aesthetic
+                  </span>
+                  <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed bg-zinc-950/40 p-3.5 rounded-xl border border-zinc-800/80">
+                    {previewHairstyle.description}
+                  </p>
+                </div>
+
+                {/* Tags */}
+                {previewHairstyle.tags && previewHairstyle.tags.length > 0 && (
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                      Style Highlights
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {previewHairstyle.tags.map((t) => (
+                        <span
+                          key={t}
+                          className="text-[11px] px-2.5 py-1 rounded-lg bg-zinc-800 text-orange-200/90 font-medium flex items-center gap-1 border border-zinc-700/50"
+                        >
+                          <Tag className="h-3 w-3 text-orange-400" />
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="p-3 rounded-xl bg-orange-500/10 border border-orange-500/20 text-orange-300/90 text-xs">
+                  💡 <strong>Pro Tip:</strong> Our master barbers will tailor the fade depth and top texturing to your exact head silhouette and hair texture.
+                </div>
+              </div>
+
+              {/* Action Buttons at Bottom */}
+              <div className="pt-4 border-t border-zinc-800 flex items-center gap-2.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPreviewHairstyle(null)}
+                  className="flex-1 h-10 text-xs border-zinc-700 bg-zinc-800 text-zinc-300 hover:bg-zinc-700 hover:text-white"
+                >
+                  Close
+                </Button>
+
+                <Button
+                  onClick={() => {
+                    setSelectedServiceId(previewHairstyle.id);
+                    setPreviewHairstyle(null);
+                    setStep(1);
+                  }}
+                  className="flex-2 h-10 bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-xs gap-1.5 shadow-lg shadow-orange-500/25"
+                >
+                  Select This Style
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}

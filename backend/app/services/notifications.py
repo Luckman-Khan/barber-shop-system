@@ -1,0 +1,73 @@
+from dataclasses import dataclass
+
+import httpx
+
+from app.core.config import get_settings
+from app.models.entities import Appointment
+from app.models.enums import AppointmentStatus
+
+
+@dataclass(frozen=True)
+class NotificationPayload:
+    channel: str
+    recipient: str
+    title: str
+    body: str
+    actions: dict[str, str] | None = None
+
+
+class NotificationService:
+    def __init__(self) -> None:
+        self.settings = get_settings()
+
+    def action_links(self, token: str) -> dict[str, str]:
+        base_url = str(self.settings.public_api_base_url).rstrip("/")
+        return {
+            "accept": f"{base_url}/api/v1/appointments/actions/{token}/accept",
+            "decline": f"{base_url}/api/v1/appointments/actions/{token}/decline",
+        }
+
+    async def dispatch_staff_request(self, appointment: Appointment) -> NotificationPayload:
+        assert appointment.action_token is not None
+        payload = NotificationPayload(
+            channel="whatsapp",
+            recipient=appointment.staff.user.phone_number,
+            title="New booking request",
+            body=(
+                f"{appointment.customer.name} requested {appointment.service.name} "
+                f"at {appointment.start_time.isoformat()}."
+            ),
+            actions=self.action_links(appointment.action_token),
+        )
+        await self._send_whatsapp(payload)
+        return payload
+
+    async def dispatch_customer_update(self, appointment: Appointment) -> NotificationPayload:
+        payload = NotificationPayload(
+            channel="web-push",
+            recipient=appointment.customer.phone_number,
+            title="Appointment updated",
+            body=f"Your appointment is now {appointment.status.value.lower()}.",
+        )
+        await self._send_web_push(payload)
+        return payload
+
+    async def _send_whatsapp(self, payload: NotificationPayload) -> None:
+        if not self.settings.notifications_enabled or not self.settings.whatsapp_cloud_api_url:
+            return
+        headers = {"Authorization": f"Bearer {self.settings.whatsapp_access_token}"}
+        data = {
+            "messaging_product": "whatsapp",
+            "to": payload.recipient,
+            "type": "text",
+            "text": {"body": f"{payload.title}\n{payload.body}\n{payload.actions}"},
+        }
+        async with httpx.AsyncClient(timeout=10) as client:
+            await client.post(self.settings.whatsapp_cloud_api_url, headers=headers, json=data)
+
+    async def _send_web_push(self, payload: NotificationPayload) -> None:
+        if not self.settings.notifications_enabled:
+            return
+
+
+notification_service = NotificationService()
