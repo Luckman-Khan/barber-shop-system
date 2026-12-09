@@ -27,6 +27,14 @@ def create_access_token(subject: UUID, role: UserRole) -> str:
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
+def hash_pin(pin: str) -> str:
+    return pwd_context.hash(pin)
+
+
+def verify_pin(pin: str, pin_hash: str) -> bool:
+    return pwd_context.verify(pin, pin_hash)
+
+
 async def get_current_user(
     token: str = Depends(oauth2_scheme), db: AsyncSession = Depends(get_db)
 ) -> User:

@@ -35,13 +35,15 @@ The seed creates:
 - Admin: `+15550000000`
 - Staff: `+15550001001`, `+15550001002`, `+15550001003`
 
-For a local admin token:
+Staff and owners sign in at `/login` using their registered phone number and a four-digit PIN. In development, the seed defaults both initial PINs to `1234`; set `INITIAL_ADMIN_PIN` and `INITIAL_STAFF_PIN` in `backend/.env` before seeding to override them.
+
+For an existing database, set or reset a staff/owner PIN with:
 
 ```powershell
-Invoke-RestMethod -Method Post "http://localhost:8000/api/v1/auth/dev-token?phone_number=+15550000000"
+python -m app.db.set_pin --phone "+15550001001" --pin 1234
 ```
 
-Save the returned token in browser local storage as `barber_admin_token` to use live authenticated dashboard calls. Without it, the frontend falls back to realistic mock data unless `NEXT_PUBLIC_USE_MOCKS=false`.
+Customers do not need an account. They book with a name, phone number, barber, and service; the API permits only one pending or confirmed booking per phone number.
 
 ## Frontend
 
@@ -60,7 +62,7 @@ Optional `.env.local`:
 
 ```text
 NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
-NEXT_PUBLIC_USE_MOCKS=true
+NEXT_PUBLIC_USE_MOCKS=false
 ```
 
 ## API Highlights

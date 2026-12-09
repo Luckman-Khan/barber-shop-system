@@ -4,9 +4,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
-from app.core.security import create_access_token, require_roles
+from app.core.security import create_access_token, hash_pin, require_roles, verify_pin
 from app.db.session import get_db
 from app.models.entities import Appointment, Service, StaffProfile, StaffSchedule, User
 from app.models.enums import AppointmentStatus, UserRole
@@ -23,6 +24,10 @@ from app.schemas.api import (
     StaffScheduleCreate,
     StaffScheduleRead,
     TokenResponse,
+    PINLogin,
+    PINSetup,
+    PINStatusResponse,
+    normalize_indian_mobile_number,
 )
 from app.services.availability import (
     assert_booking_slot_available,
@@ -91,8 +96,26 @@ async def book_appointment(
             role=UserRole.CUSTOMER,
         )
         db.add(customer)
+        await db.flush()
     else:
+        if customer.role != UserRole.CUSTOMER:
+            raise HTTPException(status_code=400, detail="Use a customer phone number to make a booking")
         customer.name = payload.name.strip()
+
+    active_booking = await db.scalar(
+        select(Appointment)
+        .where(
+            Appointment.customer_id == customer.id,
+            Appointment.status.in_((AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED)),
+        )
+        .with_for_update()
+        .limit(1)
+    )
+    if active_booking is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="This phone number already has an active booking. Complete, cancel, or decline it before booking again.",
+        )
 
     appointment = Appointment(
         customer=customer,
@@ -104,7 +127,29 @@ async def book_appointment(
         notes=payload.notes,
     )
     db.add(appointment)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        # The database exclusion constraint is the authoritative concurrency
+        # guard. Two requests can pass the availability query at the same time,
+        # but only one of them may commit an overlapping appointment.
+        constraint_name = getattr(exc.orig, "constraint_name", None)
+        if constraint_name == "uq_appointments_one_active_booking_per_customer" or (
+            "uq_appointments_one_active_booking_per_customer" in str(exc.orig)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="This phone number already has an active booking.",
+            ) from exc
+        if constraint_name == "no_overlapping_staff_appointments" or (
+            "no_overlapping_staff_appointments" in str(exc.orig)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Selected time slot is no longer available. Please choose another slot.",
+            ) from exc
+        raise
 
     appointment = await _load_appointment(db, appointment.id)
     await notification_service.dispatch_staff_request(appointment)
@@ -253,13 +298,68 @@ async def my_appointments(
     )
 
 
-@router.post("/auth/dev-token", response_model=TokenResponse)
-async def dev_token(phone_number: str, db: AsyncSession = Depends(get_db)) -> TokenResponse:
-    user = await db.scalar(select(User).where(User.phone_number == phone_number))
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found with given phone number")
-    return TokenResponse(access_token=create_access_token(user.id, user.role))
+@router.get("/auth/pin/status", response_model=PINStatusResponse)
+async def pin_status(
+    phone_number: str = Query(min_length=10, max_length=32),
+    db: AsyncSession = Depends(get_db),
+) -> PINStatusResponse:
+    try:
+        normalized_phone = normalize_indian_mobile_number(phone_number)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    user = await db.scalar(
+        select(User).where(User.phone_number == normalized_phone)
+    )
+    if user is None or user.role not in {UserRole.ADMIN, UserRole.STAFF}:
+        return PINStatusResponse(exists=False, has_pin=False)
+    return PINStatusResponse(
+        exists=True,
+        has_pin=user.pin_hash is not None,
+        name=user.name,
+        role=user.role,
+    )
+
+
+@router.post("/auth/pin/setup", response_model=TokenResponse)
+async def pin_setup(payload: PINSetup, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+    user = await db.scalar(
+        select(User).where(User.phone_number == payload.phone_number.strip()).with_for_update()
+    )
+    if user is None or user.role not in {UserRole.ADMIN, UserRole.STAFF}:
+        raise HTTPException(status_code=404, detail="No staff or owner account found for this phone number")
+    if user.pin_hash is not None:
+        raise HTTPException(status_code=409, detail="PIN is already set up. Please sign in with your PIN.")
+
+    user.pin_hash = hash_pin(payload.pin)
+    user.pin_failed_attempts = 0
+    user.pin_locked_until = None
+    await db.commit()
+    return TokenResponse(access_token=create_access_token(user.id, user.role), user=user)
+
+
+@router.post("/auth/pin/login", response_model=TokenResponse)
+async def pin_login(payload: PINLogin, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+    now = datetime.now(timezone.utc)
+    user = await db.scalar(
+        select(User).where(User.phone_number == payload.phone_number.strip()).with_for_update()
+    )
+    if user is None or user.role not in {UserRole.ADMIN, UserRole.STAFF} or user.pin_hash is None:
+        raise HTTPException(status_code=401, detail="Invalid phone number or PIN")
+    if user.pin_locked_until is not None and user.pin_locked_until > now:
+        raise HTTPException(status_code=429, detail="Too many failed PIN attempts. Please try again later.")
+    if not verify_pin(payload.pin, user.pin_hash):
+        user.pin_failed_attempts += 1
+        if user.pin_failed_attempts >= 5:
+            user.pin_locked_until = now + timedelta(minutes=15)
+            user.pin_failed_attempts = 0
+        await db.commit()
+        raise HTTPException(status_code=401, detail="Invalid phone number or PIN")
+
+    user.pin_failed_attempts = 0
+    user.pin_locked_until = None
+    await db.commit()
+    return TokenResponse(access_token=create_access_token(user.id, user.role), user=user)
 
 
 async def _apply_token_action(

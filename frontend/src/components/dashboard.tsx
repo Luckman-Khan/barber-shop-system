@@ -407,7 +407,6 @@ export function Dashboard() {
                   <ShieldCheck className="h-3 w-3 mr-1" />
                   {isOwner ? "Owner Operations Monitor (Read-Only Telemetry)" : `Master Barber Chair • ${currentUser?.name}`}
                 </Badge>
-                <span className="text-xs text-zinc-500 font-mono">IST (UTC+5:30)</span>
               </div>
               <h1 className="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight text-white font-sans">
                 {isOwner ? "Shop Operations & Chair Radar" : `Chair Queue: ${currentUser?.name}`}
@@ -714,7 +713,7 @@ export function Dashboard() {
                         <span className="text-xs font-mono text-orange-400 font-bold">{formatMoney(appt.service.price)}</span>
                       </div>
                       <div className="text-xs text-zinc-300 mt-0.5 font-medium">
-                        {appt.service.name} • {formatTime(appt.start_time)} IST
+                        {appt.service.name} • {formatTime(appt.start_time)}
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-zinc-400 font-mono mt-1 pt-1 border-t border-zinc-800/60">
                         <span>Phone: {appt.customer.phone_number}</span>
@@ -906,8 +905,8 @@ export function Dashboard() {
                             )}`}
                             title={
                               appt
-                                ? `${appt.customer.name} - ${appt.service.name} (${formatTime(slot.start_time)} IST)`
-                                : `${slot.status.toUpperCase()} (${formatTime(slot.start_time)} IST)`
+                                ? `${appt.customer.name} - ${appt.service.name} (${formatTime(slot.start_time)})`
+                                : `${slot.status.toUpperCase()} (${formatTime(slot.start_time)})`
                             }
                           >
                             <span className="font-mono text-[11px] font-bold">
@@ -1023,7 +1022,7 @@ export function Dashboard() {
                               <div className="flex items-center gap-1.5">
                                 <Clock className="h-3.5 w-3.5 text-sky-400" />
                                 <span className="font-mono text-zinc-200">
-                                  {formatTime(appt.start_time)} - {formatTime(appt.end_time)} IST
+                                  {formatTime(appt.start_time)} - {formatTime(appt.end_time)}
                                 </span>
                               </div>
 

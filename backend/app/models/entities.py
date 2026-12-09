@@ -17,6 +17,9 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(160), index=True, nullable=False)
     phone_number: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
     role: Mapped[UserRole] = mapped_column(Enum(UserRole, name="user_role"), nullable=False)
+    pin_hash: Mapped[str | None] = mapped_column(String(255))
+    pin_failed_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pin_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     staff_profile: Mapped["StaffProfile | None"] = relationship(back_populates="user")
     appointments: Mapped[list["Appointment"]] = relationship(back_populates="customer")

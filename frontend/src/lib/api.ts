@@ -29,14 +29,6 @@ export type Staff = {
   };
   bio: string | null;
   specialties: string[];
-  chair_number: number;
-  color: string;
-  working_hours: {
-    enabled: boolean;
-    open_time: string;
-    close_time: string;
-    closed_days: number[];
-  };
 };
 
 export type AvailabilitySlot = {
@@ -126,6 +118,19 @@ export type AuthUser = {
   role: UserRole;
   staff_id?: string;
   bio?: string;
+};
+
+export type PINStatusResponse = {
+  exists: boolean;
+  has_pin: boolean;
+  name?: string | null;
+  role?: UserRole | null;
+};
+
+export type TokenResponse = {
+  access_token: string;
+  token_type: string;
+  user: AuthUser;
 };
 
 export const MAX_BOOKING_DAYS = 6; // Today + next 6 days (7 days total)
@@ -342,42 +347,33 @@ export const mockStaff: Staff[] = [
     user: {
       id: "20000000-0000-4000-8000-000000000001",
       name: "Ari Stone",
-      phone_number: "+15550001001",
+      phone_number: "+919800001001",
       role: "STAFF",
     },
     bio: "Sharp fades, calm chair, detail-obsessed finish.",
     specialties: [mockServices[0].id, mockServices[1].id],
-    chair_number: 1,
-    color: "#f97316",
-    working_hours: { enabled: true, open_time: "09:00", close_time: "19:00", closed_days: [0] },
   },
   {
     id: "10000000-0000-4000-8000-000000000002",
     user: {
       id: "20000000-0000-4000-8000-000000000002",
       name: "Maya Brooks",
-      phone_number: "+15550001002",
+      phone_number: "+919800001002",
       role: "STAFF",
     },
     bio: "Textured cuts, beards, and easy conversation.",
     specialties: [mockServices[1].id, mockServices[2].id],
-    chair_number: 2,
-    color: "#38bdf8",
-    working_hours: { enabled: true, open_time: "10:00", close_time: "18:00", closed_days: [0, 1] },
   },
   {
     id: "10000000-0000-4000-8000-000000000003",
     user: {
       id: "20000000-0000-4000-8000-000000000003",
       name: "Leo Carter",
-      phone_number: "+15550001003",
+      phone_number: "+919800001003",
       role: "STAFF",
     },
     bio: "Classic barbering with fast, clean execution.",
     specialties: [mockServices[0].id, mockServices[3].id],
-    chair_number: 3,
-    color: "#a78bfa",
-    working_hours: { enabled: true, open_time: "09:00", close_time: "17:00", closed_days: [0] },
   },
 ];
 
@@ -386,7 +382,7 @@ export const demoAccounts: AuthUser[] = [
   {
     id: "00000000-0000-0000-0000-000000000000",
     name: "Marcus Vance",
-    phone_number: "+15550000000",
+    phone_number: "+919800000000",
     role: "ADMIN",
     bio: "Shop Owner & Master Barber",
   },
@@ -417,13 +413,13 @@ export const demoAccounts: AuthUser[] = [
   {
     id: "40000000-0000-4000-8000-000000000001",
     name: "Noah Perez",
-    phone_number: "+15550101010",
+    phone_number: "+919876543210",
     role: "CUSTOMER",
   },
   {
     id: "40000000-0000-4000-8000-000000000002",
     name: "Sam Lee",
-    phone_number: "+15550101111",
+    phone_number: "+919811112222",
     role: "CUSTOMER",
   },
 ];
@@ -450,7 +446,7 @@ export function getAvailableDateOptions(): { date: string; label: string; dayNam
   const options = [];
   const now = new Date();
   const settings = loadSettings();
-  
+
   for (let i = 0; i <= MAX_BOOKING_DAYS; i++) {
     const target = new Date(now);
     target.setDate(now.getDate() + i);
@@ -604,22 +600,13 @@ export function loadCustomStaff(): Staff[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return (parsed as Partial<Staff>[]).map((item, index) => ({
-          ...item,
-          chair_number: item.chair_number ?? index + 1,
-          color: item.color ?? colorsForChair(index),
-          working_hours: item.working_hours ?? { enabled: true, open_time: "09:00", close_time: "19:00", closed_days: [0] },
-        })) as Staff[];
+        return parsed as Staff[];
       }
     }
   } catch {
     /* fallback */
   }
   return [...mockStaff];
-}
-
-function colorsForChair(index: number) {
-  return ["#f97316", "#38bdf8", "#a78bfa", "#34d399", "#fb7185", "#facc15"][index % 6];
 }
 
 export function saveCustomStaff(staff: Staff[]) {
@@ -757,16 +744,23 @@ export function getAuthUser(): AuthUser | null {
   return null;
 }
 
-export function setAuthUser(user: AuthUser) {
+export function setAuthenticatedSession(user: AuthUser, accessToken?: string) {
   if (typeof window === "undefined") return;
   // Strictly tab-isolated session storage: keeps this tab locked to this entity
   window.sessionStorage.setItem(AUTH_KEY, JSON.stringify(user));
   if (user.role === "ADMIN" || user.role === "STAFF") {
-    window.sessionStorage.setItem("barber_admin_token", `mock_jwt_token_${user.id}`);
+    window.sessionStorage.setItem(
+      "barber_admin_token",
+      accessToken || `mock_jwt_token_${user.id}`,
+    );
   } else {
     window.sessionStorage.removeItem("barber_admin_token");
   }
   window.dispatchEvent(new CustomEvent("barber_auth_updated", { detail: user }));
+}
+
+export function setAuthUser(user: AuthUser) {
+  setAuthenticatedSession(user);
 }
 
 export function logoutUser() {
@@ -776,7 +770,129 @@ export function logoutUser() {
   window.dispatchEvent(new CustomEvent("barber_auth_updated", { detail: null }));
 }
 
+/* ─── Persistent Customer Booking & Phone Memory (survives refresh) ─── */
+
+const LAST_BOOKING_ID_KEY = "barber_last_booking_id_v1";
+const CUSTOMER_PHONE_KEY = "barber_customer_phone_v1";
+const CUSTOMER_MODE_KEY = "barber_customer_mode_v1";
+
+export function isCustomerMode(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    window.localStorage.getItem(CUSTOMER_MODE_KEY) === "true" ||
+    window.localStorage.getItem(LAST_BOOKING_ID_KEY) !== null ||
+    window.localStorage.getItem(CUSTOMER_PHONE_KEY) !== null
+  );
+}
+
+export function enableCustomerMode() {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(CUSTOMER_MODE_KEY, "true");
+  window.dispatchEvent(new CustomEvent("barber_customer_mode_updated"));
+}
+
+export function saveCustomerSession(appointmentId: string, phoneNumber: string) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(LAST_BOOKING_ID_KEY, appointmentId);
+  window.localStorage.setItem(CUSTOMER_PHONE_KEY, phoneNumber);
+  window.localStorage.setItem(CUSTOMER_MODE_KEY, "true");
+  window.dispatchEvent(new CustomEvent("barber_customer_mode_updated"));
+}
+
+export function clearLastBookingId() {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(LAST_BOOKING_ID_KEY);
+}
+
+export function setLastCustomerPhone(phoneNumber: string) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(CUSTOMER_PHONE_KEY, phoneNumber);
+}
+
+export function getLastCustomerPhone(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(CUSTOMER_PHONE_KEY);
+}
+
+export function getRestoredActiveBooking(): Appointment | null {
+  if (typeof window === "undefined") return null;
+  const lastId = window.localStorage.getItem(LAST_BOOKING_ID_KEY);
+  if (!lastId) return null;
+  const store = loadStore();
+  const found = store.find((a) => a.id === lastId);
+  if (!found) return null;
+  if (found.status === "CANCELLED") return null;
+  return found;
+}
+
+/* ─── Mock Staff PIN Store (used when backend is offline / mock mode) ─── */
+
+const PIN_STORE_KEY = "barber_staff_pins_v1";
+
+function loadMockPins(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(PIN_STORE_KEY);
+    if (raw) return JSON.parse(raw) as Record<string, string>;
+  } catch {
+    /* fallback */
+  }
+  return {};
+}
+
+function saveMockPins(pins: Record<string, string>) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(PIN_STORE_KEY, JSON.stringify(pins));
+}
+
+export function normalizeIndianMobileNumber(value: string): string {
+  const compact = value.replace(/[\s()-]/g, "");
+  let national = compact;
+  if (compact.startsWith("+91")) {
+    national = compact.slice(3);
+  } else if (compact.startsWith("91") && compact.length === 12) {
+    national = compact.slice(2);
+  }
+  if (!/^[6-9]\d{9}$/.test(national)) {
+    throw new Error("Enter a valid Indian mobile number (e.g. +91 98765 43210 or 9876543210).");
+  }
+  return `+91${national}`;
+}
+
+function findMockStaffOrAdmin(phoneNumber: string): AuthUser | null {
+  const normalized = normalizeIndianMobileNumber(phoneNumber);
+  const demoMatch = demoAccounts.find(
+    (u) =>
+      (u.role === "ADMIN" || u.role === "STAFF") &&
+      u.phone_number === normalized,
+  );
+  if (demoMatch) return demoMatch;
+
+  const customStaff = loadCustomStaff().find(
+    (s) => s.user.phone_number === normalized,
+  );
+  if (customStaff) {
+    return {
+      id: customStaff.user.id,
+      name: customStaff.user.name,
+      phone_number: customStaff.user.phone_number,
+      role: "STAFF",
+      staff_id: customStaff.id,
+      bio: customStaff.bio ?? undefined,
+    };
+  }
+  return null;
+}
+
 /* ─── Core API & Fallback Logic ─── */
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
@@ -787,15 +903,40 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   if (!response.ok) {
-    throw new Error(await response.text());
+    const text = await response.text();
+    let message = text;
+    try {
+      const parsed = JSON.parse(text) as { detail?: string };
+      if (parsed?.detail) message = parsed.detail;
+    } catch {
+      /* keep raw text */
+    }
+    throw new HttpError(response.status, message);
   }
   return response.json() as Promise<T>;
 }
 
 function authHeaders(): HeadersInit {
   if (typeof window === "undefined") return {};
-  const token = window.localStorage.getItem("barber_admin_token");
+  const token =
+    window.sessionStorage.getItem("barber_admin_token") ??
+    window.localStorage.getItem("barber_admin_token");
   return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function withAuthFallback<T>(request: () => Promise<T>, fallback: () => T): Promise<T> {
+  if (!USE_MOCKS) {
+    return request();
+  }
+  try {
+    return await request();
+  } catch (err) {
+    // Only fall back to mock when backend is unreachable, not on real 4xx validation/auth errors
+    if (err instanceof HttpError) {
+      throw err;
+    }
+    return fallback();
+  }
 }
 
 async function withFallback<T>(request: () => Promise<T>, fallback: () => T): Promise<T> {
@@ -828,12 +969,10 @@ export function calculateAvailableSlots(
   const duration = selectedService?.duration_minutes || 30;
 
   const settings = loadSettings();
-  const staff = loadCustomStaff().find((item) => item.id === staffId);
-  const workingHours = staff?.working_hours;
-  // Check if shop or this barber is closed on this date
+  // Check if shop is closed on this date
   const targetDateObj = new Date(`${date}T12:00:00+05:30`);
   const dayOfWeek = targetDateObj.getDay();
-  if (settings.closed_days?.includes(dayOfWeek) || workingHours?.closed_days?.includes(dayOfWeek)) {
+  if (settings.closed_days?.includes(dayOfWeek)) {
     return []; // Shop closed
   }
 
@@ -842,8 +981,8 @@ export function calculateAvailableSlots(
   const todayStr = getISTDateString(now);
 
   // Shop hours from settings
-  const shopStartMin = Math.max(parseTimeToMinutes(settings.open_time || "09:00"), parseTimeToMinutes(workingHours?.open_time || settings.open_time || "09:00"));
-  const shopEndMin = Math.min(parseTimeToMinutes(settings.close_time || "19:00"), parseTimeToMinutes(workingHours?.close_time || settings.close_time || "19:00"));
+  const shopStartMin = parseTimeToMinutes(settings.open_time || "09:00");
+  const shopEndMin = parseTimeToMinutes(settings.close_time || "19:00");
   const slotInterval = settings.slot_duration_minutes || 30;
 
   // Active blocking appointments for this staff on this date
@@ -955,11 +1094,8 @@ export function calculateStaffTimeline(
   const now = new Date();
   const todayStr = getISTDateString(now);
 
-  const workingHours = staff?.working_hours;
-  const targetDay = new Date(`${date}T12:00:00+05:30`).getDay();
-  const isClosed = settings.closed_days?.includes(targetDay) || workingHours?.closed_days?.includes(targetDay);
-  const shopStartMin = Math.max(parseTimeToMinutes(settings.open_time || "09:00"), parseTimeToMinutes(workingHours?.open_time || settings.open_time || "09:00"));
-  const shopEndMin = Math.min(parseTimeToMinutes(settings.close_time || "19:00"), parseTimeToMinutes(workingHours?.close_time || settings.close_time || "19:00"));
+  const shopStartMin = parseTimeToMinutes(settings.open_time || "09:00");
+  const shopEndMin = parseTimeToMinutes(settings.close_time || "19:00");
   const stepMinutes = durationMinutes || settings.slot_duration_minutes || 30;
 
   // Calculate current IST minutes for today
@@ -1015,8 +1151,7 @@ export function calculateStaffTimeline(
     const isPast = date === todayStr && slotStart <= currentISTTotalMinutes;
 
     let status: TimelineSlotStatus = "available";
-    if (isClosed) status = "break";
-    else if (isPast) {
+    if (isPast) {
       status = "past";
     } else if (isLunch) {
       status = "break";
@@ -1038,6 +1173,87 @@ export function calculateStaffTimeline(
 }
 
 export const api = {
+  checkPinStatus: (phoneNumber: string): Promise<PINStatusResponse> => {
+    const normalizedPhone = normalizeIndianMobileNumber(phoneNumber);
+    return withAuthFallback(
+      () =>
+        fetchJson<PINStatusResponse>(
+          `/auth/pin/status?phone_number=${encodeURIComponent(normalizedPhone)}`,
+        ),
+      () => {
+        const user = findMockStaffOrAdmin(normalizedPhone);
+        if (!user) {
+          return { exists: false, has_pin: false };
+        }
+        const pins = loadMockPins();
+        return {
+          exists: true,
+          has_pin: Boolean(pins[user.phone_number]),
+          name: user.name,
+          role: user.role,
+        };
+      },
+    );
+  },
+
+  setupPin: (phoneNumber: string, pin: string): Promise<TokenResponse> => {
+    const normalizedPhone = normalizeIndianMobileNumber(phoneNumber);
+    return withAuthFallback(
+      () =>
+        fetchJson<TokenResponse>("/auth/pin/setup", {
+          method: "POST",
+          body: JSON.stringify({ phone_number: normalizedPhone, pin }),
+        }),
+      () => {
+        const user = findMockStaffOrAdmin(normalizedPhone);
+        if (!user) {
+          throw new Error("No staff or owner account found for this phone number.");
+        }
+        const pins = loadMockPins();
+        if (pins[user.phone_number]) {
+          throw new Error("PIN is already set up. Please sign in with your PIN.");
+        }
+        pins[user.phone_number] = pin;
+        saveMockPins(pins);
+        return {
+          access_token: `mock_jwt_token_${user.id}`,
+          token_type: "bearer",
+          user,
+        };
+      },
+    );
+  },
+
+  pinLogin: (phoneNumber: string, pin: string): Promise<TokenResponse> => {
+    const normalizedPhone = normalizeIndianMobileNumber(phoneNumber);
+    return withAuthFallback(
+      () =>
+        fetchJson<TokenResponse>("/auth/pin/login", {
+          method: "POST",
+          body: JSON.stringify({ phone_number: normalizedPhone, pin }),
+        }),
+      () => {
+        const user = findMockStaffOrAdmin(normalizedPhone);
+        if (!user) {
+          throw new Error("Invalid phone number or PIN.");
+        }
+        const pins = loadMockPins();
+        const savedPin = pins[user.phone_number];
+        if (!savedPin) {
+          throw new Error("No PIN set up yet for this account. Please set up your PIN first.");
+        }
+        if (savedPin !== pin) {
+          throw new Error("Invalid phone number or PIN.");
+        }
+        return {
+          access_token: `mock_jwt_token_${user.id}`,
+          token_type: "bearer",
+          user,
+        };
+      },
+    );
+  },
+
   settings: async (): Promise<ShopSettings> => {
     return loadSettings();
   },
@@ -1101,7 +1317,7 @@ export const api = {
     }
   },
 
-  createStaff: (staffData: { name: string; phone_number: string; bio: string; specialties: string[]; chair_number: number; color: string; working_hours: Staff["working_hours"] }): Staff => {
+  createStaff: (staffData: { name: string; phone_number: string; bio: string; specialties: string[] }): Staff => {
     const staffList = loadCustomStaff();
     const newStaff: Staff = {
       id: crypto.randomUUID(),
@@ -1113,16 +1329,13 @@ export const api = {
       },
       bio: staffData.bio,
       specialties: staffData.specialties,
-      chair_number: staffData.chair_number,
-      color: staffData.color,
-      working_hours: staffData.working_hours,
     };
     staffList.push(newStaff);
     saveCustomStaff(staffList);
     return newStaff;
   },
 
-  updateStaff: (id: string, updates: Partial<Pick<Staff, "chair_number" | "color" | "working_hours">> & { name?: string; phone_number?: string; bio?: string; specialties?: string[] }): Staff => {
+  updateStaff: (id: string, updates: { name?: string; phone_number?: string; bio?: string; specialties?: string[] }): Staff => {
     const staffList = loadCustomStaff();
     const index = staffList.findIndex((s) => s.id === id);
     if (index === -1) throw new Error("Staff not found");
@@ -1136,9 +1349,6 @@ export const api = {
       },
       bio: updates.bio !== undefined ? updates.bio : existing.bio,
       specialties: updates.specialties ?? existing.specialties,
-      chair_number: updates.chair_number ?? existing.chair_number,
-      color: updates.color ?? existing.color,
-      working_hours: updates.working_hours ?? existing.working_hours,
     };
     saveCustomStaff(staffList);
     return staffList[index];
@@ -1159,7 +1369,7 @@ export const api = {
   },
 
   allStaffTimelines: (date: string, durationMinutes = 30): StaffTimeline[] => {
-    return loadCustomStaff().map((staff) => calculateStaffTimeline(staff.id, date, durationMinutes));
+    return mockStaff.map((staff) => calculateStaffTimeline(staff.id, date, durationMinutes));
   },
 
   dailySchedule: async (date: string, staffIdFilter?: string): Promise<{ date: string; appointments: Appointment[] }> => {
@@ -1174,14 +1384,27 @@ export const api = {
           body: JSON.stringify(payload),
         }),
       () => {
+        const normalizedPhone = normalizeIndianMobileNumber(payload.phone);
         const service = payload.service_id
-          ? (mockServices.find((s) => s.id === payload.service_id) ?? 
-             (payload.service_id === CONSULTATION_SERVICE.id ? CONSULTATION_SERVICE : mockServices[0]))
+          ? (mockServices.find((s) => s.id === payload.service_id) ??
+            (payload.service_id === CONSULTATION_SERVICE.id ? CONSULTATION_SERVICE : mockServices[0]))
           : CONSULTATION_SERVICE;
         const startDate = new Date(payload.start_time);
         const endDate = new Date(startDate.getTime() + service.duration_minutes * 60000);
 
         const store = loadStore();
+
+        // Enforce one active booking (PENDING or CONFIRMED) per customer phone number
+        const activeCustomerBooking = store.find(
+          (a) =>
+            a.customer.phone_number === normalizedPhone &&
+            (a.status === "PENDING" || a.status === "CONFIRMED"),
+        );
+        if (activeCustomerBooking) {
+          throw new Error(
+            "This phone number already has an active booking. Complete or cancel it before booking again.",
+          );
+        }
 
         // Check if slot is already occupied
         const conflict = store.find((a) => {
@@ -1206,7 +1429,7 @@ export const api = {
           customer: {
             id: crypto.randomUUID(),
             name: payload.name,
-            phone_number: payload.phone,
+            phone_number: normalizedPhone,
             role: "CUSTOMER",
           },
           staff_id: payload.staff_id,

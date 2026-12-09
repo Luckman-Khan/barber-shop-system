@@ -4,15 +4,15 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Calendar,
   Scissors,
   Clock,
   LayoutDashboard,
   LogOut,
   Shield,
-  Calendar,
   Settings,
 } from "lucide-react";
-import { AuthUser, getAuthUser, logoutUser } from "@/lib/api";
+import { AuthUser, getAuthUser, isCustomerMode, logoutUser } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
 export function AppHeader() {
@@ -24,13 +24,19 @@ export function AppHeader() {
     }
     return null;
   });
+  const [customerMode, setCustomerMode] = useState<boolean>(false);
   const [istTime, setIstTime] = useState<string>("");
 
   useEffect(() => {
+    setCustomerMode(isCustomerMode());
     const handleAuthChange = () => {
       setUser(getAuthUser());
     };
+    const handleCustomerMode = () => {
+      setCustomerMode(isCustomerMode());
+    };
     window.addEventListener("barber_auth_updated", handleAuthChange);
+    window.addEventListener("barber_customer_mode_updated", handleCustomerMode);
 
     const updateTime = () => {
       const now = new Date();
@@ -49,6 +55,7 @@ export function AppHeader() {
 
     return () => {
       window.removeEventListener("barber_auth_updated", handleAuthChange);
+      window.removeEventListener("barber_customer_mode_updated", handleCustomerMode);
       clearInterval(timer);
     };
   }, []);
@@ -76,10 +83,9 @@ export function AppHeader() {
 
         {/* Right Section: IST Clock & Staff/Owner Access */}
         <div className="flex items-center gap-3">
-          {/* Live IST clock */}
+          {/* Live clock */}
           <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/80 border border-zinc-800 text-[11px] text-zinc-300">
             <Clock className="h-3 w-3 text-orange-400 animate-pulse" />
-            <span className="text-zinc-500 font-mono">IST:</span>
             <span className="font-mono font-medium text-orange-300">{istTime || "--:--:--"}</span>
           </div>
 
@@ -97,19 +103,7 @@ export function AppHeader() {
                   <LayoutDashboard className="h-3.5 w-3.5 text-orange-400" />
                   {user.role === "ADMIN" ? "Owner Operations" : "Barber Chair"}
                 </Link>
-              ) : (
-                <Link
-                  href="/my-bookings"
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    pathname === "/my-bookings"
-                      ? "bg-orange-500/20 text-orange-300 border border-orange-500/40"
-                      : "text-zinc-300 hover:text-white hover:bg-zinc-900"
-                  }`}
-                >
-                  <Calendar className="h-3.5 w-3.5 text-orange-400" />
-                  My Bookings
-                </Link>
-              )}
+              ) : null}
 
               {user.role === "ADMIN" && <Link href="/settings" className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${pathname === "/settings" ? "bg-orange-500/20 text-orange-300 border border-orange-500/40" : "text-zinc-300 hover:text-white hover:bg-zinc-900"}`}><Settings className="h-3.5 w-3.5 text-orange-400" />Settings</Link>}
 
@@ -138,11 +132,22 @@ export function AppHeader() {
                 <span className="hidden sm:inline">Logout</span>
               </Button>
             </div>
-          ) : (
+          ) : customerMode ? (
             <div className="flex items-center gap-2">
-              <Link href="/my-bookings" className="text-xs text-zinc-400 hover:text-white mr-1 hidden sm:inline">
+              <Link
+                href="/my-bookings"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  pathname === "/my-bookings"
+                    ? "bg-orange-500/20 text-orange-300 border border-orange-500/40"
+                    : "text-zinc-300 hover:text-white hover:bg-zinc-900"
+                }`}
+              >
+                <Calendar className="h-3.5 w-3.5 text-orange-400" />
                 My Bookings
               </Link>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
               <Link href="/login">
                 <Button
                   variant="outline"

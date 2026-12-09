@@ -5,6 +5,8 @@ from sqlalchemy import select
 
 from app.db.base import Base
 from app.db.session import AsyncSessionLocal, engine
+from app.core.config import get_settings
+from app.core.security import hash_pin
 from app.models.entities import Service, StaffProfile, StaffSchedule, User
 from app.models.enums import UserRole
 
@@ -30,13 +32,25 @@ SERVICES = [
 
 
 STAFF = [
-    ("Ari Stone", "+15550001001", "Sharp fades, calm chair, detail-obsessed finish."),
-    ("Maya Brooks", "+15550001002", "Textured cuts, beards, and easy conversation."),
-    ("Leo Carter", "+15550001003", "Classic barbering with fast, clean execution."),
+    ("Ari Stone", "+919800001001", "Sharp fades, calm chair, detail-obsessed finish."),
+    ("Maya Brooks", "+919800001002", "Textured cuts, beards, and easy conversation."),
+    ("Leo Carter", "+919800001003", "Classic barbering with fast, clean execution."),
 ]
 
 
 async def seed() -> None:
+    settings = get_settings()
+    if settings.environment.lower() == "development":
+        admin_pin = settings.initial_admin_pin or "1234"
+        staff_pin = settings.initial_staff_pin or "1234"
+    else:
+        admin_pin = settings.initial_admin_pin
+        staff_pin = settings.initial_staff_pin
+        if admin_pin is None or staff_pin is None:
+            raise RuntimeError("Set INITIAL_ADMIN_PIN and INITIAL_STAFF_PIN before seeding a non-development database")
+    if not (admin_pin.isdigit() and len(admin_pin) == 4 and staff_pin.isdigit() and len(staff_pin) == 4):
+        raise RuntimeError("Initial staff and admin PINs must each be exactly four digits")
+
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
 
@@ -52,12 +66,22 @@ async def seed() -> None:
         session.add_all(services)
         await session.flush()
 
-        admin = User(name="Owner Admin", phone_number="+15550000000", role=UserRole.ADMIN)
+        admin = User(
+            name="Owner Admin",
+            phone_number="+919800000000",
+            role=UserRole.ADMIN,
+            pin_hash=hash_pin(admin_pin),
+        )
         session.add(admin)
 
         staff_profiles: list[StaffProfile] = []
         for index, (name, phone, bio) in enumerate(STAFF):
-            user = User(name=name, phone_number=phone, role=UserRole.STAFF)
+            user = User(
+                name=name,
+                phone_number=phone,
+                role=UserRole.STAFF,
+                pin_hash=hash_pin(staff_pin),
+            )
             profile = StaffProfile(
                 user=user,
                 bio=bio,

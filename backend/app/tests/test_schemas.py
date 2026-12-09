@@ -30,19 +30,28 @@ def test_service_create_validation() -> None:
 def test_booking_create_validation() -> None:
     booking = BookingCreate(
         name="John Doe",
-        phone="+15551234567",
+        phone="9876543210",
         service_id=uuid4(),
         staff_id=uuid4(),
         start_time=datetime(2026, 8, 18, 10, 0, tzinfo=timezone.utc),
         notes="First time customer",
     )
     assert booking.name == "John Doe"
-    assert booking.phone == "+15551234567"
+    assert booking.phone == "+919876543210"
 
     with pytest.raises(ValidationError):
         BookingCreate(
             name="",
             phone="+15551234567",
+            service_id=uuid4(),
+            staff_id=uuid4(),
+            start_time=datetime(2026, 8, 18, 10, 0, tzinfo=timezone.utc),
+        )
+
+    with pytest.raises(ValidationError):
+        BookingCreate(
+            name="John Doe",
+            phone="1234567890",
             service_id=uuid4(),
             staff_id=uuid4(),
             start_time=datetime(2026, 8, 18, 10, 0, tzinfo=timezone.utc),

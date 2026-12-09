@@ -29,15 +29,21 @@ import {
 import {
   api,
   calculateAvailableSlots,
+  clearLastBookingId,
   CONSULTATION_SERVICE,
+  enableCustomerMode,
   formatMoney,
   formatTime,
   formatDateTime,
   getAvailableDateOptions,
+  getLastCustomerPhone,
+  getRestoredActiveBooking,
+  isCustomerMode,
   loadStore,
   mockServices,
   mockStaff,
   playNotificationChime,
+  saveCustomerSession,
   type Appointment,
   type RealtimeEvent,
   type Service,
@@ -56,11 +62,21 @@ const steps = [
 ];
 
 const mockTestPersonas = [
-  { name: "Noah Perez", phone: "+15550101010", notes: "Regular client, taper fade" },
-  { name: "Alex Rivera", phone: "+15550102020", notes: "Keep length on crown, clean edge" },
-  { name: "Jordan Smith", phone: "+15550103030", notes: "Textured crop with low drop fade" },
-  { name: "Marcus Ray", phone: "+15550104040", notes: "Korean layered flow with curtain drape" },
+  { name: "Noah Perez", phone: "+919876543210", notes: "Regular client, taper fade" },
+  { name: "Alex Rivera", phone: "+919876543211", notes: "Keep length on crown, clean edge" },
+  { name: "Jordan Smith", phone: "+919876543212", notes: "Textured crop with low drop fade" },
+  { name: "Marcus Ray", phone: "+919876543213", notes: "Korean layered flow with curtain drape" },
 ];
+
+function normalizeIndianMobileNumber(value: string): string | null {
+  const compact = value.replace(/[\s()-]/g, "");
+  const nationalNumber = compact.startsWith("+91")
+    ? compact.slice(3)
+    : compact.startsWith("91") && compact.length === 12
+      ? compact.slice(2)
+      : compact;
+  return /^[6-9]\d{9}$/.test(nationalNumber) ? `+91${nationalNumber}` : null;
+}
 
 export function CustomerBooking() {
   const searchParams = useSearchParams();
@@ -87,11 +103,34 @@ export function CustomerBooking() {
 
   const [customer, setCustomer] = useState({
     name: "Noah Perez",
-    phone: "+15550101010",
+    phone: "+919876543210",
     notes: "",
   });
   const [appointment, setAppointment] = useState<Appointment | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [customerMode, setCustomerMode] = useState<boolean>(false);
+
+  // Restore active booking, customer mode & remembered phone after browser refresh
+  useEffect(() => {
+    setCustomerMode(isCustomerMode());
+    const handleCustomerMode = () => setCustomerMode(isCustomerMode());
+    window.addEventListener("barber_customer_mode_updated", handleCustomerMode);
+
+    const savedPhone = getLastCustomerPhone();
+    if (savedPhone) {
+      setCustomer((prev) => ({ ...prev, phone: savedPhone }));
+    }
+    if (!paramTime) {
+      const restored = getRestoredActiveBooking();
+      if (restored) {
+        setAppointment(restored);
+        setStep(4);
+      }
+    }
+    return () => {
+      window.removeEventListener("barber_customer_mode_updated", handleCustomerMode);
+    };
+  }, [paramTime]);
 
   // Real-time synchronization: listen for barber accepting/confirming this booking
   useEffect(() => {
@@ -208,6 +247,7 @@ export function CustomerBooking() {
   const booking = useMutation({
     mutationFn: api.book,
     onSuccess: (created) => {
+      saveCustomerSession(created.id, created.customer.phone_number);
       setAppointment(created);
       setErrorMessage(null);
       setStep(4);
@@ -222,10 +262,15 @@ export function CustomerBooking() {
     const activeService = service || activeServicesList[0];
     const activeStaffMember = staff || activeStaffList[0];
     if (!slot || !customer.name.trim() || !customer.phone.trim()) return;
+    const phoneNumber = normalizeIndianMobileNumber(customer.phone);
+    if (!phoneNumber) {
+      setErrorMessage("Enter a valid Indian mobile number, for example +91 98765 43210.");
+      return;
+    }
     setErrorMessage(null);
     booking.mutate({
       name: customer.name.trim(),
-      phone: customer.phone.trim(),
+      phone: phoneNumber,
       service_id: activeService.id,
       staff_id: activeStaffMember.id,
       start_time: slot,
@@ -271,6 +316,8 @@ export function CustomerBooking() {
           <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
             <Button
               onClick={() => {
+                enableCustomerMode();
+                setCustomerMode(true);
                 setStep(0);
                 const el = document.getElementById("booking-wizard");
                 el?.scrollIntoView({ behavior: "smooth" });
@@ -280,15 +327,17 @@ export function CustomerBooking() {
               Book Now
             </Button>
 
-            <Link href="/login">
-              <Button
-                variant="outline"
-                className="h-12 px-6 border-zinc-700 hover:border-orange-500 text-zinc-300 hover:text-white bg-transparent text-sm font-semibold rounded-xl gap-2 transition-colors"
-              >
-                <Shield className="h-4 w-4 text-orange-400" />
-                Staff Portal
-              </Button>
-            </Link>
+            {!customerMode && (
+              <Link href="/login">
+                <Button
+                  variant="outline"
+                  className="h-12 px-6 border-zinc-700 hover:border-orange-500 text-zinc-300 hover:text-white bg-transparent text-sm font-semibold rounded-xl gap-2 transition-colors"
+                >
+                  <Shield className="h-4 w-4 text-orange-400" />
+                  Staff Portal
+                </Button>
+              </Link>
+            )}
           </div>
         </div>
       </section>
@@ -403,6 +452,8 @@ export function CustomerBooking() {
               <button
                 type="button"
                 onClick={() => {
+                  enableCustomerMode();
+                  setCustomerMode(true);
                   setSelectedServiceId(CONSULTATION_SERVICE.id);
                   setStep(1);
                 }}
@@ -527,6 +578,8 @@ export function CustomerBooking() {
                         <Button
                           size="sm"
                           onClick={() => {
+                            enableCustomerMode();
+                            setCustomerMode(true);
                             setSelectedServiceId(item.id);
                             setStep(1);
                           }}
@@ -628,7 +681,6 @@ export function CustomerBooking() {
                   ) : (
                     <strong className="text-orange-400">{service?.name}</strong>
                   )}
-                   • Timezone: IST (UTC+5:30)
                 </p>
               </div>
               <Button variant="ghost" size="sm" onClick={() => setStep(1)} className="text-xs text-zinc-400 self-start sm:self-auto">
@@ -679,7 +731,7 @@ export function CustomerBooking() {
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  Open Slots on {selectedDate} (IST)
+                  Open Slots on {selectedDate}
                 </label>
                 <span className="text-xs text-zinc-500 font-mono">
                   {availableSlots.length} slots available
@@ -802,9 +854,9 @@ export function CustomerBooking() {
                     <span className="font-semibold text-zinc-200">{staff?.user.name}</span>
                   </div>
                   <div>
-                    <span className="text-zinc-400 block">Date & Time (IST)</span>
+                    <span className="text-zinc-400 block">Date & Time</span>
                     <span className="font-semibold text-zinc-200 font-mono">
-                      {slot ? formatDateTime(slot) : ""} IST
+                      {slot ? formatDateTime(slot) : ""}
                     </span>
                   </div>
                 </div>
@@ -854,7 +906,7 @@ export function CustomerBooking() {
                   type="tel"
                   value={customer.phone}
                   onChange={(e) => setCustomer({ ...customer, phone: e.target.value })}
-                  placeholder="+15550101010"
+                  placeholder="+91 98765 43210"
                   className="bg-zinc-950 border-zinc-800 text-zinc-100 font-mono"
                   required
                 />
@@ -982,9 +1034,9 @@ export function CustomerBooking() {
                   <span className="font-semibold text-zinc-200 font-mono">{appointment.customer.phone_number}</span>
                 </div>
                 <div>
-                  <span className="text-zinc-500 block">Time (IST)</span>
+                  <span className="text-zinc-500 block">Time</span>
                   <span className="font-semibold text-zinc-200 font-mono">
-                    {formatDateTime(appointment.start_time)} IST
+                    {formatDateTime(appointment.start_time)}
                   </span>
                 </div>
                 <div>
@@ -1007,17 +1059,31 @@ export function CustomerBooking() {
               </div>
             </Card>
 
-            <div className="flex items-center justify-center">
-              <Button
-                onClick={() => {
-                  setStep(0);
-                  setSlot(null);
-                  setAppointment(null);
-                }}
-                className="bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-sm px-8 h-11 rounded-xl shadow-lg shadow-orange-500/25"
-              >
-                Book Another Cut
-              </Button>
+            <div className="flex flex-col items-center justify-center gap-3">
+              {appointment.status === "PENDING" || appointment.status === "CONFIRMED" ? (
+                <>
+                  <p className="text-xs text-zinc-400">
+                    One active booking is allowed per phone number. Need to reschedule? Cancel it first in My Bookings.
+                  </p>
+                  <Link href="/my-bookings">
+                    <Button className="bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-bold text-sm px-8 h-11 rounded-xl border border-zinc-700">
+                      Manage / Cancel in My Bookings
+                    </Button>
+                  </Link>
+                </>
+              ) : (
+                <Button
+                  onClick={() => {
+                    clearLastBookingId();
+                    setStep(0);
+                    setSlot(null);
+                    setAppointment(null);
+                  }}
+                  className="bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-sm px-8 h-11 rounded-xl shadow-lg shadow-orange-500/25"
+                >
+                  Book Another Cut
+                </Button>
+              )}
             </div>
           </div>
         )}

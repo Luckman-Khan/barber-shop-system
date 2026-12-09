@@ -1,23 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ArrowLeft, CheckCircle2, KeyRound, Lock, Shield } from "lucide-react";
+
 import {
-  Scissors,
-  Crown,
-  ArrowRight,
-  CheckCircle2,
-  Lock,
-  Zap,
-  Shield,
-} from "lucide-react";
-import {
-  AuthUser,
-  demoAccounts,
+  api,
   getAuthUser,
   logoutUser,
-  setAuthUser,
-  UserRole,
+  setAuthenticatedSession,
+  type AuthUser,
+  type PINStatusResponse,
 } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,312 +18,227 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
+type LoginStep = "phone" | "setup" | "login";
+
 export function LoginView() {
   const router = useRouter();
-  const [currentUser, setCurrentUserState] = useState<AuthUser | null>(() => {
-    if (typeof window !== "undefined") {
-      return getAuthUser();
-    }
-    return null;
-  });
-  const [customPhone, setCustomPhone] = useState("+15550201010");
-  const [customName, setCustomName] = useState("Ari Stone");
-  const [customRole, setCustomRole] = useState<UserRole>("STAFF");
-  const [notice, setNotice] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => getAuthUser());
+  const [step, setStep] = useState<LoginStep>("phone");
+  const [staffStatus, setStaffStatus] = useState<PINStatusResponse | null>(null);
+  const [phoneNumber, setPhoneNumber] = useState("");
+  const [pin, setPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSelectAccount = (account: AuthUser) => {
-    setAuthUser(account);
-    setCurrentUserState(account);
-    setNotice(`Signed in as ${account.name} (${account.role})`);
-
-    setTimeout(() => {
-      if (account.role === "CUSTOMER") {
-        router.push("/my-bookings");
-      } else {
-        router.push("/dashboard");
-      }
-    }, 350);
-  };
-
-  const handleCustomLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customPhone.trim() || !customName.trim()) {
-      setNotice("Please provide both name and phone number.");
+  async function handlePhoneCheck(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    const trimmedPhone = phoneNumber.trim();
+    if (!trimmedPhone) {
+      setError("Enter your registered staff or owner phone number.");
       return;
     }
 
-    const newUser: AuthUser = {
-      id: crypto.randomUUID(),
-      name: customName.trim(),
-      phone_number: customPhone.trim(),
-      role: customRole,
-    };
-
-    setAuthUser(newUser);
-    setCurrentUserState(newUser);
-    setNotice(`Signed in as ${newUser.name} (${newUser.role})`);
-
-    setTimeout(() => {
-      if (newUser.role === "CUSTOMER") {
-        router.push("/my-bookings");
-      } else {
-        router.push("/dashboard");
+    setIsSubmitting(true);
+    try {
+      const status = await api.checkPinStatus(trimmedPhone);
+      if (!status.exists) {
+        setError("No staff or owner account found for this phone number. Customers do not need an account.");
+        return;
       }
-    }, 350);
-  };
+      setStaffStatus(status);
+      setPin("");
+      setConfirmPin("");
+      setStep(status.has_pin ? "login" : "setup");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to verify phone number.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
 
-  const handleLogout = () => {
+  async function handlePinSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    if (!/^\d{4}$/.test(pin)) {
+      setError("Enter a 4-digit numeric PIN.");
+      return;
+    }
+
+    if (step === "setup" && pin !== confirmPin) {
+      setError("PINs do not match. Please re-enter the same 4-digit PIN.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const session =
+        step === "setup"
+          ? await api.setupPin(phoneNumber.trim(), pin)
+          : await api.pinLogin(phoneNumber.trim(), pin);
+      setAuthenticatedSession(session.user, session.access_token);
+      setCurrentUser(session.user);
+      router.push("/dashboard");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to sign in.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  function handleBackToPhone() {
+    setStep("phone");
+    setStaffStatus(null);
+    setPin("");
+    setConfirmPin("");
+    setError(null);
+  }
+
+  function handleLogout() {
     logoutUser();
-    setCurrentUserState(null);
-    setNotice("Logged out successfully.");
-  };
+    setCurrentUser(null);
+    handleBackToPhone();
+  }
 
   return (
-    <main className="min-h-screen pb-16 bg-[#0d1117] text-zinc-100">
-      {/* Header */}
+    <main className="min-h-screen bg-[#0d1117] pb-16 text-zinc-100">
       <section className="border-b border-zinc-800 bg-[#0d1117] py-12 text-center">
-        <div className="mx-auto max-w-4xl px-4 sm:px-6 flex flex-col items-center">
-          <div className="h-16 w-16 rounded-full bg-[#1c1e24] border border-orange-500/40 flex items-center justify-center text-orange-500 shadow-xl shadow-orange-500/20 mb-4">
+        <div className="mx-auto flex max-w-4xl flex-col items-center px-4 sm:px-6">
+          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-orange-500/40 bg-[#1c1e24] text-orange-500 shadow-xl shadow-orange-500/20">
             <Shield className="h-8 w-8 text-orange-400" />
           </div>
-
-          <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white uppercase font-sans">
-            PORTAL <span className="text-[#FF5722]">AUTHENTICATION</span>
+          <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-5xl">
+            STAFF <span className="text-[#FF5722]">PORTAL</span>
           </h1>
-
-          <p className="mt-2 text-sm sm:text-base text-zinc-400 max-w-lg">
-            Sign in to access your designated workspace. Each tab is strictly isolated to its authenticated role.
+          <p className="mt-2 max-w-lg text-sm text-zinc-400 sm:text-base">
+            Shop owners and barbers can sign in with their registered phone number and four-digit PIN.
           </p>
-
-          {currentUser && (
-            <div className="mt-5 inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs">
-              <span className="text-zinc-400">Currently active on this tab:</span>
-              <strong className="text-orange-400">{currentUser.name}</strong>
-              <Badge variant="outline" className="text-[10px] text-zinc-300">
-                {currentUser.role}
-              </Badge>
-              <button
-                onClick={handleLogout}
-                className="text-xs text-rose-400 hover:text-rose-300 underline ml-2"
-              >
-                Sign out
-              </button>
-            </div>
-          )}
-
-          {notice && (
-            <div className="mt-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2 animate-in fade-in">
-              <CheckCircle2 className="h-4 w-4" />
-              <span>{notice}</span>
-            </div>
-          )}
         </div>
       </section>
 
-      <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 space-y-8">
-        {/* Sign-In Personas */}
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <Zap className="h-4 w-4 text-orange-500" />
-              Select Your Role to Sign In
-            </h2>
-            <span className="text-xs text-zinc-500 font-mono">Strict Role Isolation</span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* Staff Barber 1: Ari Stone */}
-            <Card
-              onClick={() => handleSelectAccount(demoAccounts[1])}
-              className="border-zinc-800 bg-zinc-900/80 hover:border-sky-500/80 hover:bg-zinc-900 transition-all cursor-pointer group shadow-lg flex flex-col justify-between"
-            >
-              <CardHeader className="p-5 pb-2">
-                <div className="flex items-center justify-between">
-                  <div className="h-10 w-10 rounded-xl bg-sky-500/20 text-sky-400 flex items-center justify-center font-bold">
-                    <Scissors className="h-5 w-5" />
-                  </div>
-                  <Badge className="bg-sky-500/20 text-sky-300 border-sky-500/40 text-[11px]">
-                    Chair 1 Barber
-                  </Badge>
-                </div>
-                <CardTitle className="text-base text-white mt-3 group-hover:text-sky-300 transition-colors">
-                  {demoAccounts[1].name}
-                </CardTitle>
-                <CardDescription className="text-[11px] text-zinc-400 font-mono">
-                  {demoAccounts[1].phone_number}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="p-5 pt-1">
-                <p className="text-xs text-zinc-400 mb-4 leading-relaxed">
-                  Private workspace for Ari Stone. Manage queue, accept bookings, set walk-in busy times.
-                </p>
-                <Button size="sm" className="w-full h-8 text-xs bg-sky-600 hover:bg-sky-500 text-white font-bold gap-1.5 shadow-md">
-                  Sign In as Ari <ArrowRight className="h-3 w-3" />
-                </Button>
-              </CardContent>
-            </Card>
-
-            {/* Staff Barber 2: Maya Brooks */}
-            <Card
-              onClick={() => handleSelectAccount(demoAccounts[2])}
-              className="border-zinc-800 bg-zinc-900/80 hover:border-sky-500/80 hover:bg-zinc-900 transition-all cursor-pointer group shadow-lg flex flex-col justify-between"
-            >
-              <CardHeader className="p-5 pb-2">
-                <div className="flex items-center justify-between">
-                  <div className="h-10 w-10 rounded-xl bg-sky-500/20 text-sky-400 flex items-center justify-center font-bold">
-                    <Scissors className="h-5 w-5" />
-                  </div>
-                  <Badge className="bg-sky-500/20 text-sky-300 border-sky-500/40 text-[11px]">
-                    Chair 2 Barber
-                  </Badge>
-                </div>
-                <CardTitle className="text-base text-white mt-3 group-hover:text-sky-300 transition-colors">
-                  {demoAccounts[2].name}
-                </CardTitle>
-                <CardDescription className="text-[11px] text-zinc-400 font-mono">
-                  {demoAccounts[2].phone_number}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="p-5 pt-1">
-                <p className="text-xs text-zinc-400 mb-4 leading-relaxed">
-                  Private workspace for Maya Brooks. Manage queue, accept bookings, set walk-in busy times.
-                </p>
-                <Button size="sm" className="w-full h-8 text-xs bg-sky-600 hover:bg-sky-500 text-white font-bold gap-1.5 shadow-md">
-                  Sign In as Maya <ArrowRight className="h-3 w-3" />
-                </Button>
-              </CardContent>
-            </Card>
-
-            {/* Staff Barber 3: Leo Carter */}
-            <Card
-              onClick={() => handleSelectAccount(demoAccounts[3])}
-              className="border-zinc-800 bg-zinc-900/80 hover:border-sky-500/80 hover:bg-zinc-900 transition-all cursor-pointer group shadow-lg flex flex-col justify-between"
-            >
-              <CardHeader className="p-5 pb-2">
-                <div className="flex items-center justify-between">
-                  <div className="h-10 w-10 rounded-xl bg-sky-500/20 text-sky-400 flex items-center justify-center font-bold">
-                    <Scissors className="h-5 w-5" />
-                  </div>
-                  <Badge className="bg-sky-500/20 text-sky-300 border-sky-500/40 text-[11px]">
-                    Chair 3 Barber
-                  </Badge>
-                </div>
-                <CardTitle className="text-base text-white mt-3 group-hover:text-sky-300 transition-colors">
-                  {demoAccounts[3].name}
-                </CardTitle>
-                <CardDescription className="text-[11px] text-zinc-400 font-mono">
-                  {demoAccounts[3].phone_number}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="p-5 pt-1">
-                <p className="text-xs text-zinc-400 mb-4 leading-relaxed">
-                  Private workspace for Leo Carter. Manage queue, accept bookings, set walk-in busy times.
-                </p>
-                <Button size="sm" className="w-full h-8 text-xs bg-sky-600 hover:bg-sky-500 text-white font-bold gap-1.5 shadow-md">
-                  Sign In as Leo <ArrowRight className="h-3 w-3" />
-                </Button>
-              </CardContent>
-            </Card>
-
-            {/* Shop Owner */}
-            <Card
-              onClick={() => handleSelectAccount(demoAccounts[0])}
-              className="border-zinc-800 bg-zinc-900/80 hover:border-amber-500/80 hover:bg-zinc-900 transition-all cursor-pointer group shadow-lg flex flex-col justify-between"
-            >
-              <CardHeader className="p-5 pb-2">
-                <div className="flex items-center justify-between">
-                  <div className="h-10 w-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold">
-                    <Crown className="h-5 w-5" />
-                  </div>
-                  <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/40 text-[11px]">
-                    Shop Owner
-                  </Badge>
-                </div>
-                <CardTitle className="text-base text-white mt-3 group-hover:text-amber-300 transition-colors">
-                  {demoAccounts[0].name}
-                </CardTitle>
-                <CardDescription className="text-[11px] text-zinc-400 font-mono">
-                  {demoAccounts[0].phone_number}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="p-5 pt-1">
-                <p className="text-xs text-zinc-400 mb-4 leading-relaxed">
-                  Real-time visual operations monitor: live chair statuses, metrics & revenue overview.
-                </p>
-                <Button size="sm" className="w-full h-8 text-xs bg-amber-600 hover:bg-amber-500 text-white font-bold gap-1.5 shadow-md">
-                  Sign In as Owner <ArrowRight className="h-3 w-3" />
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-
-        {/* Custom Staff Credentials Form */}
-        <Card className="border-zinc-800 bg-zinc-900/50 max-w-lg mx-auto">
-          <CardHeader className="p-6 pb-3">
-            <CardTitle className="text-base text-white flex items-center gap-2">
-              <Lock className="h-4 w-4 text-orange-500" />
-              Staff / Admin Sign-in Form
-            </CardTitle>
-            <CardDescription className="text-xs text-zinc-400">
-              Enter staff name and phone number to sign into the system.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="p-6 pt-2">
-            <form onSubmit={handleCustomLogin} className="space-y-4">
-              <div>
-                <Label className="text-xs text-zinc-300 block mb-1">Staff Name</Label>
-                <Input
-                  type="text"
-                  value={customName}
-                  onChange={(e) => setCustomName(e.target.value)}
-                  placeholder="e.g. Ari Stone"
-                  className="bg-zinc-950 border-zinc-800 text-zinc-100"
-                  required
-                />
+      <div className="mx-auto max-w-md px-4 py-10 sm:px-6">
+        {currentUser ? (
+          <Card className="border-zinc-800 bg-zinc-900/70">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-white">
+                <CheckCircle2 className="h-5 w-5 text-emerald-400" /> Signed in
+              </CardTitle>
+              <CardDescription>You stay signed in on this browser until you log out or your session expires.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="rounded-lg border border-zinc-800 bg-zinc-950/50 p-4 text-sm">
+                <p className="font-semibold text-zinc-100">{currentUser.name}</p>
+                <p className="mt-1 font-mono text-xs text-zinc-400">{currentUser.phone_number}</p>
+                <Badge className="mt-3 bg-orange-500/15 text-orange-300">{currentUser.role}</Badge>
               </div>
-
-              <div>
-                <Label className="text-xs text-zinc-300 block mb-1">Phone Number</Label>
-                <Input
-                  type="tel"
-                  value={customPhone}
-                  onChange={(e) => setCustomPhone(e.target.value)}
-                  placeholder="+15550201010"
-                  className="bg-zinc-950 border-zinc-800 text-zinc-100 font-mono"
-                  required
-                />
+              <div className="flex gap-3">
+                <Button className="flex-1 bg-[#FF5722] hover:bg-[#F4511E]" onClick={() => router.push("/dashboard")}>Open dashboard</Button>
+                <Button className="flex-1" variant="outline" onClick={handleLogout}>Log out</Button>
               </div>
-
-              <div>
-                <Label className="text-xs text-zinc-300 block mb-1">Role Permission</Label>
-                <div className="grid grid-cols-2 gap-2">
-                  {(["STAFF", "ADMIN"] as UserRole[]).map((role) => (
-                    <button
-                      key={role}
-                      type="button"
-                      onClick={() => setCustomRole(role)}
-                      className={`p-2.5 rounded-lg border text-xs font-semibold transition-all ${
-                        customRole === role
-                          ? "bg-orange-500/20 border-orange-500 text-orange-300"
-                          : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200"
-                      }`}
-                    >
-                      {role === "ADMIN" ? "Shop Owner (Admin)" : "Staff Barber"}
-                    </button>
-                  ))}
+            </CardContent>
+          </Card>
+        ) : step === "phone" ? (
+          <Card className="border-zinc-800 bg-zinc-900/70">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-white"><Lock className="h-5 w-5 text-orange-400" /> Staff sign-in</CardTitle>
+              <CardDescription>Customers book directly from the homepage and do not need an account.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form className="space-y-5" onSubmit={handlePhoneCheck}>
+                <div>
+                  <Label htmlFor="phone-number">Registered Indian mobile number</Label>
+                  <Input id="phone-number" type="tel" autoComplete="tel" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+91 98000 01001" className="mt-2 bg-zinc-950" required />
                 </div>
+                {error && <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}
+                <Button type="submit" disabled={isSubmitting} className="w-full bg-[#FF5722] font-bold hover:bg-[#F4511E]">
+                  {isSubmitting ? "Checking…" : "Continue"}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card className="border-zinc-800 bg-zinc-900/70">
+            <CardHeader>
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-white">
+                  {step === "setup" ? (
+                    <>
+                      <KeyRound className="h-5 w-5 text-amber-400" /> Set up your PIN
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="h-5 w-5 text-orange-400" /> Enter your PIN
+                    </>
+                  )}
+                </CardTitle>
+                {staffStatus?.role && (
+                  <Badge className="bg-orange-500/15 text-orange-300">{staffStatus.role}</Badge>
+                )}
               </div>
-
-              <Button
-                type="submit"
-                className="w-full h-10 bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-xs shadow-lg shadow-orange-500/25 mt-2"
-              >
-                Sign In to Dashboard
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+              <CardDescription>
+                {step === "setup"
+                  ? `Welcome, ${staffStatus?.name ?? "team member"}! Choose a 4-digit PIN for your future logins.`
+                  : `Welcome back, ${staffStatus?.name ?? "team member"}. Enter your 4-digit PIN for ${phoneNumber}.`}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form className="space-y-5" onSubmit={handlePinSubmit}>
+                <div>
+                  <Label htmlFor="staff-pin">
+                    {step === "setup" ? "Create 4-digit PIN" : "Four-digit PIN"}
+                  </Label>
+                  <Input
+                    id="staff-pin"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete={step === "setup" ? "new-password" : "current-password"}
+                    maxLength={4}
+                    value={pin}
+                    onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 4))}
+                    placeholder="••••"
+                    className="mt-2 bg-zinc-950 text-center text-lg tracking-[0.5em]"
+                    autoFocus
+                    required
+                  />
+                </div>
+                {step === "setup" && (
+                  <div>
+                    <Label htmlFor="confirm-staff-pin">Confirm 4-digit PIN</Label>
+                    <Input
+                      id="confirm-staff-pin"
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      maxLength={4}
+                      value={confirmPin}
+                      onChange={(event) => setConfirmPin(event.target.value.replace(/\D/g, "").slice(0, 4))}
+                      placeholder="••••"
+                      className="mt-2 bg-zinc-950 text-center text-lg tracking-[0.5em]"
+                      required
+                    />
+                  </div>
+                )}
+                {error && <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}
+                <div className="space-y-2">
+                  <Button type="submit" disabled={isSubmitting} className="w-full bg-[#FF5722] font-bold hover:bg-[#F4511E]">
+                    {isSubmitting
+                      ? step === "setup"
+                        ? "Saving PIN…"
+                        : "Signing in…"
+                      : step === "setup"
+                        ? "Save PIN & sign in"
+                        : "Sign in to dashboard"}
+                  </Button>
+                  <Button type="button" variant="ghost" onClick={handleBackToPhone} className="w-full text-xs text-zinc-400 hover:text-white">
+                    <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+                    Use a different phone number
+                  </Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        )}
       </div>
     </main>
   );
