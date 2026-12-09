@@ -51,35 +51,32 @@ export function CustomerPortal() {
     }
     return "";
   });
-  const [appointments, setAppointments] = useState<Appointment[]>(() => {
-    if (typeof window !== "undefined") {
-      const phone = getAuthUser()?.phone_number ?? getLastCustomerPhone();
-      if (phone) {
-        return api.customerAppointments(phone);
-      }
-    }
-    return [];
-  });
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
 
-  const loadCustomerData = (overridePhone?: string) => {
+  const loadCustomerData = async (overridePhone?: string) => {
     const activeUser = getAuthUser();
     setUser(activeUser);
 
     const activePhone = overridePhone ?? activeUser?.phone_number ?? getLastCustomerPhone() ?? lookupPhone;
     if (activePhone) {
       setLookupPhone(activePhone);
-      const list = api.customerAppointments(activePhone);
-      setAppointments(list);
+      try {
+        const list = await api.customerAppointments(activePhone);
+        setAppointments(list);
+      } catch {
+        setAppointments([]);
+      }
     } else {
       setAppointments([]);
     }
   };
 
   useEffect(() => {
+    void loadCustomerData();
     const handleDataUpdate = () => {
-      loadCustomerData();
+      void loadCustomerData();
     };
 
     window.addEventListener("barber_data_updated", handleDataUpdate);
@@ -98,7 +95,7 @@ export function CustomerPortal() {
       const normalized = normalizeIndianMobileNumber(phoneInput);
       setLastCustomerPhone(normalized);
       setPhoneInput(normalized);
-      loadCustomerData(normalized);
+      void loadCustomerData(normalized);
     } catch (err) {
       setLookupError(err instanceof Error ? err.message : "Enter a valid Indian mobile number.");
     }
@@ -106,9 +103,10 @@ export function CustomerPortal() {
 
   const handleCancelAppointment = async (appointmentId: string) => {
     try {
-      await api.updateAppointmentStatus(appointmentId, "CANCELLED");
+      const phone = lookupPhone || getLastCustomerPhone() || "";
+      await api.cancelCustomerAppointment(appointmentId, phone);
       setActionNotice("Appointment cancelled successfully.");
-      loadCustomerData();
+      await loadCustomerData();
     } catch {
       setActionNotice("Failed to cancel appointment.");
     }

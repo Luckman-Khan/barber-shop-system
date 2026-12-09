@@ -1082,15 +1082,13 @@ export function calculateDailySchedule(
   return { date, appointments: dayAppointments };
 }
 
-export function calculateStaffTimeline(
-  staffId: string,
+export function calculateStaffTimelineFromAppointments(
+  staff: Staff,
   date: string,
+  appointments: Appointment[],
   durationMinutes = 30,
 ): StaffTimeline {
-  const currentStaffList = loadCustomStaff();
-  const staff = currentStaffList.find((s) => s.id === staffId) ?? currentStaffList[0] ?? mockStaff[0];
   const settings = loadSettings();
-  const store = loadStore();
   const now = new Date();
   const todayStr = getISTDateString(now);
 
@@ -1098,14 +1096,13 @@ export function calculateStaffTimeline(
   const shopEndMin = parseTimeToMinutes(settings.close_time || "19:00");
   const stepMinutes = durationMinutes || settings.slot_duration_minutes || 30;
 
-  // Calculate current IST minutes for today
   const utcNow = now.getTime();
   const istOffsetMs = 5.5 * 60 * 60 * 1000;
   const istDate = new Date(utcNow + istOffsetMs);
   const currentISTTotalMinutes = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
 
-  const blockingAppointments = store.filter((a) => {
-    if (a.staff_id !== staffId) return false;
+  const blockingAppointments = appointments.filter((a) => {
+    if (a.staff_id !== staff.id) return false;
     if (a.status === "DECLINED" || a.status === "CANCELLED") return false;
     const aDate = getISTDateString(new Date(a.start_time));
     return aDate === date;
@@ -1129,7 +1126,6 @@ export function calculateStaffTimeline(
     const startTimeISO = `${date}T${startH}:${startM}:00+05:30`;
     const endTimeISO = `${date}T${endH}:${endM}:00+05:30`;
 
-    // Check collision with appointments
     let matchingAppt: Appointment | undefined;
     for (const appt of blockingAppointments) {
       const aStart = new Date(appt.start_time);
@@ -1145,9 +1141,7 @@ export function calculateStaffTimeline(
       }
     }
 
-    // Lunch break
     const isLunch = settings.lunch_break?.enabled && slotStart < lunchEnd && slotEnd > lunchStart;
-
     const isPast = date === todayStr && slotStart <= currentISTTotalMinutes;
 
     let status: TimelineSlotStatus = "available";
@@ -1170,6 +1164,17 @@ export function calculateStaffTimeline(
   }
 
   return { staff, date, slots };
+}
+
+export function calculateStaffTimeline(
+  staffId: string,
+  date: string,
+  durationMinutes = 30,
+): StaffTimeline {
+  const currentStaffList = loadCustomStaff();
+  const staff = currentStaffList.find((s) => s.id === staffId) ?? currentStaffList[0] ?? mockStaff[0];
+  const store = loadStore();
+  return calculateStaffTimelineFromAppointments(staff, date, store, durationMinutes);
 }
 
 export const api = {
@@ -1268,7 +1273,17 @@ export const api = {
       if (!USE_MOCKS) {
         const backendServices = await fetchJson<Service[]>("/services");
         if (Array.isArray(backendServices) && backendServices.length > 0) {
-          return backendServices;
+          return backendServices.map((bs) => {
+            const match = mockServices.find(
+              (ms) => ms.id === bs.id || ms.name.toLowerCase() === bs.name.toLowerCase(),
+            );
+            return {
+              ...bs,
+              image_url: bs.image_url ?? match?.image_url,
+              category: bs.category ?? match?.category,
+              tags: bs.tags ?? match?.tags,
+            };
+          });
         }
       }
       return loadCustomServices();
@@ -1360,8 +1375,15 @@ export const api = {
     saveCustomStaff(filtered);
   },
 
-  availability: async (staffId: string, serviceId: string, date: string): Promise<AvailabilitySlot[]> => {
-    return calculateAvailableSlots(staffId, serviceId, date);
+  availability: (staffId: string, serviceId: string, date: string): Promise<AvailabilitySlot[]> => {
+    const query = new URLSearchParams({ staff_id: staffId, date });
+    if (serviceId && serviceId !== CONSULTATION_SERVICE.id) {
+      query.set("service_id", serviceId);
+    }
+    return withFallback(
+      () => fetchJson<AvailabilitySlot[]>(`/availability?${query.toString()}`),
+      () => calculateAvailableSlots(staffId, serviceId, date),
+    );
   },
 
   staffTimeline: (staffId: string, date: string, durationMinutes = 30): StaffTimeline => {
@@ -1372,8 +1394,19 @@ export const api = {
     return mockStaff.map((staff) => calculateStaffTimeline(staff.id, date, durationMinutes));
   },
 
-  dailySchedule: async (date: string, staffIdFilter?: string): Promise<{ date: string; appointments: Appointment[] }> => {
-    return calculateDailySchedule(date, staffIdFilter);
+  dailySchedule: (date: string, staffIdFilter?: string): Promise<{ date: string; appointments: Appointment[] }> => {
+    const query = new URLSearchParams({ date });
+    if (staffIdFilter && staffIdFilter !== "ALL") {
+      query.set("staff_id", staffIdFilter);
+    }
+    return withFallback(
+      () =>
+        fetchJson<{ date: string; appointments: Appointment[] }>(
+          `/admin/dashboard/daily-schedule?${query.toString()}`,
+          { headers: authHeaders() },
+        ),
+      () => calculateDailySchedule(date, staffIdFilter),
+    );
   },
 
   book: (payload: BookingPayload) =>
@@ -1449,14 +1482,44 @@ export const api = {
       },
     ),
 
-  customerAppointments: (phoneNumber: string) => {
-    const store = loadStore();
-    return store.filter(
-      (a) =>
-        a.customer.phone_number.replace(/\D/g, "") ===
-        phoneNumber.replace(/\D/g, ""),
-    );
-  },
+  customerAppointments: (phoneNumber: string): Promise<Appointment[]> =>
+    withFallback(
+      () =>
+        fetchJson<Appointment[]>(
+          `/appointments/by-phone?phone_number=${encodeURIComponent(normalizeIndianMobileNumber(phoneNumber))}`,
+        ),
+      () => {
+        const store = loadStore();
+        return store.filter(
+          (a) =>
+            a.customer.phone_number.replace(/\D/g, "") ===
+            phoneNumber.replace(/\D/g, ""),
+        );
+      },
+    ),
+
+  cancelCustomerAppointment: (id: string, phoneNumber: string): Promise<Appointment> =>
+    withFallback(
+      () =>
+        fetchJson<Appointment>(`/appointments/${id}/cancel`, {
+          method: "POST",
+          body: JSON.stringify({ phone_number: normalizeIndianMobileNumber(phoneNumber) }),
+        }),
+      () => {
+        const store = loadStore();
+        const index = store.findIndex((a) => a.id === id);
+        if (index === -1) {
+          throw new Error("Appointment not found");
+        }
+        store[index] = {
+          ...store[index],
+          status: "CANCELLED",
+          updated_at: new Date().toISOString(),
+        };
+        saveStore(store, { type: "APPOINTMENT_UPDATED", appointment: store[index] });
+        return store[index];
+      },
+    ),
 
 
   updateAppointmentStatus: (id: string, status: AppointmentStatus) =>
@@ -1483,51 +1546,60 @@ export const api = {
       },
     ),
 
-  setManualBusy: (payload: ManualBusyPayload): Appointment => {
-    const store = loadStore();
-    const now = new Date();
-    const endDate = new Date(now.getTime() + payload.duration_minutes * 60000);
+  setManualBusy: (payload: ManualBusyPayload): Promise<Appointment> =>
+    withFallback(
+      () =>
+        fetchJson<Appointment>("/admin/appointments/manual-busy", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify(payload),
+        }),
+      () => {
+        const store = loadStore();
+        const now = new Date();
+        const endDate = new Date(now.getTime() + payload.duration_minutes * 60000);
 
-    // Check for conflicts
-    const conflict = store.find((a) => {
-      if (a.staff_id !== payload.staff_id) return false;
-      if (a.status === "DECLINED" || a.status === "CANCELLED") return false;
-      const aStart = new Date(a.start_time).getTime();
-      const aEnd = new Date(a.end_time).getTime();
-      return now.getTime() < aEnd && endDate.getTime() > aStart;
-    });
+        // Check for conflicts
+        const conflict = store.find((a) => {
+          if (a.staff_id !== payload.staff_id) return false;
+          if (a.status === "DECLINED" || a.status === "CANCELLED") return false;
+          const aStart = new Date(a.start_time).getTime();
+          const aEnd = new Date(a.end_time).getTime();
+          return now.getTime() < aEnd && endDate.getTime() > aStart;
+        });
 
-    if (conflict) {
-      throw new Error("There is already a booking during this time. Cannot set busy.");
-    }
+        if (conflict) {
+          throw new Error("There is already a booking during this time. Cannot set busy.");
+        }
 
-    const walkInService: Service = {
-      ...WALK_IN_SERVICE,
-      duration_minutes: payload.duration_minutes,
-    };
+        const walkInService: Service = {
+          ...WALK_IN_SERVICE,
+          duration_minutes: payload.duration_minutes,
+        };
 
-    const newAppointment: Appointment = {
-      id: crypto.randomUUID(),
-      customer: {
-        id: crypto.randomUUID(),
-        name: payload.customer_name?.trim() || "Walk-in Customer",
-        phone_number: "N/A",
-        role: "CUSTOMER",
+        const newAppointment: Appointment = {
+          id: crypto.randomUUID(),
+          customer: {
+            id: crypto.randomUUID(),
+            name: payload.customer_name?.trim() || "Walk-in Customer",
+            phone_number: "N/A",
+            role: "CUSTOMER",
+          },
+          staff_id: payload.staff_id,
+          service: walkInService,
+          start_time: now.toISOString(),
+          end_time: endDate.toISOString(),
+          status: "CONFIRMED",
+          notes: payload.notes?.trim() || `Walk-in: ${payload.duration_minutes} min session`,
+          created_at: now.toISOString(),
+          updated_at: now.toISOString(),
+        };
+
+        store.push(newAppointment);
+        saveStore(store, { type: "BOOKING_CREATED", appointment: newAppointment });
+        return newAppointment;
       },
-      staff_id: payload.staff_id,
-      service: walkInService,
-      start_time: now.toISOString(),
-      end_time: endDate.toISOString(),
-      status: "CONFIRMED",
-      notes: payload.notes?.trim() || `Walk-in: ${payload.duration_minutes} min session`,
-      created_at: now.toISOString(),
-      updated_at: now.toISOString(),
-    };
-
-    store.push(newAppointment);
-    saveStore(store, { type: "BOOKING_CREATED", appointment: newAppointment });
-    return newAppointment;
-  },
+    ),
 };
 
 export function formatMoney(value: string) {

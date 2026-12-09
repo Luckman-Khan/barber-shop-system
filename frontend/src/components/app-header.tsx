@@ -18,16 +18,12 @@ import { Button } from "@/components/ui/button";
 export function AppHeader() {
   const pathname = usePathname();
   const router = useRouter();
-  const [user, setUser] = useState<AuthUser | null>(() => {
-    if (typeof window !== "undefined") {
-      return getAuthUser();
-    }
-    return null;
-  });
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [customerMode, setCustomerMode] = useState<boolean>(false);
   const [istTime, setIstTime] = useState<string>("");
 
   useEffect(() => {
+    setUser(getAuthUser());
     setCustomerMode(isCustomerMode());
     const handleAuthChange = () => {
       setUser(getAuthUser());

@@ -81,12 +81,28 @@ class AvailabilitySlot(BaseModel):
 class BookingCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     phone: str = Field(min_length=6, max_length=32)
-    service_id: UUID
+    service_id: UUID | None = None
     staff_id: UUID
     start_time: datetime
     notes: str | None = None
 
     @field_validator("phone")
+    @classmethod
+    def validate_indian_mobile_number(cls, value: str) -> str:
+        return normalize_indian_mobile_number(value)
+
+
+class ManualBusyCreate(BaseModel):
+    staff_id: UUID | None = None
+    duration_minutes: int = Field(ge=5, le=240)
+    customer_name: str | None = None
+    notes: str | None = None
+
+
+class CustomerCancelRequest(BaseModel):
+    phone_number: str = Field(min_length=10, max_length=32)
+
+    @field_validator("phone_number")
     @classmethod
     def validate_indian_mobile_number(cls, value: str) -> str:
         return normalize_indian_mobile_number(value)

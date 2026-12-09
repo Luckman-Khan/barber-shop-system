@@ -37,7 +37,7 @@ import {
 import {
   api,
   calculateDailySchedule,
-  calculateStaffTimeline,
+  calculateStaffTimelineFromAppointments,
   demoAccounts,
   formatMoney,
   formatTime,
@@ -45,6 +45,7 @@ import {
   getAuthUser,
   logoutUser,
   loadCustomStaff,
+  mockStaff,
   type Staff,
   playNotificationChime,
   type Appointment,
@@ -67,12 +68,11 @@ export function Dashboard() {
   const queryClient = useQueryClient();
   const dateOptions = useMemo(() => getAvailableDateOptions(), []);
 
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
-    if (typeof window !== "undefined") {
-      return getAuthUser();
-    }
-    return null;
-  });
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+
+  useEffect(() => {
+    setCurrentUser(getAuthUser());
+  }, []);
   const [staffList, setStaffList] = useState<Staff[]>(() => loadCustomStaff());
   const [selectedDate, setSelectedDate] = useState<string>(() => dateOptions[0].date);
 
@@ -156,10 +156,29 @@ export function Dashboard() {
     };
   }, [queryClient, staffList]);
 
+  const staffQuery = useQuery({
+    queryKey: ["staff"],
+    queryFn: api.staff,
+    initialData: mockStaff,
+  });
+  const activeStaffList = staffQuery.data ?? mockStaff;
+
+  const currentStaffProfile = useMemo(() => {
+    if (currentUser?.role !== "STAFF") return null;
+    return (
+      activeStaffList.find(
+        (s) =>
+          (currentUser.staff_id && s.id === currentUser.staff_id) ||
+          s.user.id === currentUser.id ||
+          s.user.phone_number === currentUser.phone_number,
+      ) ?? null
+    );
+  }, [currentUser, activeStaffList]);
+
   // Synchronous instant schedule data calculation strictly bounded by role
   const effectiveFilter =
-    currentUser?.role === "STAFF" && currentUser.staff_id
-      ? currentUser.staff_id
+    currentUser?.role === "STAFF"
+      ? (currentStaffProfile?.id ?? currentUser.staff_id ?? "NONE")
       : selectedStaffFilter;
 
   const initialSchedule = useMemo(() => {
@@ -195,43 +214,36 @@ export function Dashboard() {
     mutation.mutate({ id: appointment.id, status });
   };
 
-  // Staff Timelines Calculation:
-  // If STAFF: strictly show ONLY this staff barber's timeline.
-  // If ADMIN: show all or selected staff member.
+  // Staff Timelines Calculation from live schedule appointments
   const staffTimelines = useMemo(() => {
-    if (currentUser?.role === "STAFF" && currentUser.staff_id) {
-      return [calculateStaffTimeline(currentUser.staff_id, selectedDate, 30)];
+    if (currentUser?.role === "STAFF") {
+      return currentStaffProfile
+        ? [calculateStaffTimelineFromAppointments(currentStaffProfile, selectedDate, appointments, 30)]
+        : [];
     }
 
     const activeStaff =
       effectiveFilter === "ALL"
-        ? staffList
-        : staffList.filter((s) => s.id === effectiveFilter);
+        ? activeStaffList
+        : activeStaffList.filter((s) => s.id === effectiveFilter);
 
     return activeStaff.map((staff) =>
-      calculateStaffTimeline(staff.id, selectedDate, 30)
+      calculateStaffTimelineFromAppointments(staff, selectedDate, appointments, 30)
     );
-  }, [selectedDate, effectiveFilter, currentUser]);
+  }, [selectedDate, effectiveFilter, currentUser, currentStaffProfile, activeStaffList, appointments]);
 
   // Calculate per-staff summary metrics for Shop Owner tracking
   const staffTrackingOverview = useMemo(() => {
     if (currentUser?.role !== "ADMIN") return [];
 
-    const allStoreSchedule = calculateDailySchedule(selectedDate, "ALL", {
-      id: "admin",
-      name: "Owner",
-      phone_number: "+15559999999",
-      role: "ADMIN",
-    });
-
-    return staffList.map((staff) => {
-      const staffAppts = allStoreSchedule.appointments.filter((a) => a.staff_id === staff.id);
+    return activeStaffList.map((staff) => {
+      const staffAppts = appointments.filter((a) => a.staff_id === staff.id);
       const staffPending = staffAppts.filter((a) => a.status === "PENDING").length;
       const staffConfirmed = staffAppts.filter((a) => a.status === "CONFIRMED").length;
       const staffCompleted = staffAppts.filter((a) => a.status === "COMPLETED");
       const staffRevenue = staffCompleted.reduce((sum, a) => sum + Number(a.service.price), 0);
 
-      const timeline = calculateStaffTimeline(staff.id, selectedDate, 30);
+      const timeline = calculateStaffTimelineFromAppointments(staff, selectedDate, appointments, 30);
       const openSlots = timeline.slots.filter((s) => s.status === "available").length;
 
       // Real-time live status: is this barber cutting hair right now or free?
@@ -424,9 +436,9 @@ export function Dashboard() {
                 <Button
                   size="sm"
                   onClick={() => {
-                    const staffId = currentUser?.role === "STAFF" && currentUser.staff_id
-                      ? currentUser.staff_id
-                      : staffList[0]?.id || "";
+                    const staffId = currentUser?.role === "STAFF"
+                      ? (currentStaffProfile?.id ?? currentUser.staff_id ?? "")
+                      : activeStaffList[0]?.id || "";
                     setWalkInStaffId(staffId);
                     setWalkInCustomerName("");
                     setWalkInDuration(30);
@@ -1184,13 +1196,13 @@ export function Dashboard() {
               {/* Staff Selector */}
               <div>
                 <Label className="text-xs text-zinc-300 block mb-1.5">Barber Chair</Label>
-                {currentUser?.role === "STAFF" && currentUser.staff_id ? (
+                {currentUser?.role === "STAFF" ? (
                   <div className="p-3 rounded-xl bg-zinc-800/80 border border-zinc-700 text-sm text-zinc-200 font-medium">
-                    {staffList.find((s) => s.id === currentUser.staff_id)?.user.name || currentUser.name} (Your Chair)
+                    {currentStaffProfile?.user.name || currentUser.name}
                   </div>
                 ) : (
                   <div className="grid grid-cols-3 gap-2">
-                    {staffList.map((s) => (
+                    {activeStaffList.map((s) => (
                       <button
                         key={s.id}
                         type="button"
@@ -1257,7 +1269,7 @@ export function Dashboard() {
                       if (e.target.value) setWalkInDuration(Number(e.target.value));
                     }}
                     placeholder="e.g. 75"
-                    className="w-24 bg-zinc-950 border-zinc-800 text-zinc-100 text-xs font-mono"
+                    className="w-32 px-3 bg-zinc-950 border-zinc-800 text-zinc-100 text-xs font-mono"
                   />
                   <span className="text-[11px] text-zinc-500">minutes</span>
                 </div>
@@ -1287,7 +1299,7 @@ export function Dashboard() {
                 Cancel
               </Button>
               <Button
-                onClick={() => {
+                onClick={async () => {
                   if (!walkInStaffId) {
                     setWalkInError("Please select a barber.");
                     return;
@@ -1300,7 +1312,7 @@ export function Dashboard() {
                   setWalkInSubmitting(true);
                   setWalkInError(null);
                   try {
-                    api.setManualBusy({
+                    await api.setManualBusy({
                       staff_id: walkInStaffId,
                       duration_minutes: finalDuration,
                       customer_name: walkInCustomerName.trim() || undefined,

@@ -18,9 +18,9 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    user_role = postgresql.ENUM("ADMIN", "STAFF", "CUSTOMER", name="user_role")
+    user_role = postgresql.ENUM("ADMIN", "STAFF", "CUSTOMER", name="user_role",create_type=False)
     appointment_status = postgresql.ENUM(
-        "PENDING", "CONFIRMED", "DECLINED", "COMPLETED", "CANCELLED", name="appointment_status"
+        "PENDING", "CONFIRMED", "DECLINED", "COMPLETED", "CANCELLED", name="appointment_status",create_type=False
     )
     user_role.create(op.get_bind(), checkfirst=True)
     appointment_status.create(op.get_bind(), checkfirst=True)

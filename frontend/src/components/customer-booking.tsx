@@ -163,9 +163,29 @@ export function CustomerBooking() {
     window.addEventListener("barber_realtime_event", handleRealtime);
     window.addEventListener("barber_data_updated", handleDataUpdate);
 
+    // Poll backend every 5s while waiting for barber response across separate devices
+    const pollTimer =
+      appointment.status === "PENDING"
+        ? setInterval(async () => {
+            try {
+              const list = await api.customerAppointments(appointment.customer.phone_number);
+              const latest = list.find((a) => a.id === appointment.id);
+              if (latest && latest.status !== appointment.status) {
+                setAppointment(latest);
+                if (latest.status === "CONFIRMED") {
+                  playNotificationChime();
+                }
+              }
+            } catch {
+              /* ignore transient poll error */
+            }
+          }, 5000)
+        : null;
+
     return () => {
       window.removeEventListener("barber_realtime_event", handleRealtime);
       window.removeEventListener("barber_data_updated", handleDataUpdate);
+      if (pollTimer) clearInterval(pollTimer);
     };
   }, [appointment]);
 
@@ -213,13 +233,15 @@ export function CustomerBooking() {
   const currentStaffId = selectedStaffId || activeStaffList[0]?.id;
   const currentServiceId = selectedServiceId || activeServicesList[0]?.id;
 
-  // Instant 0ms synchronous availability calculation in IST
-  const availableSlots = useMemo(() => {
-    if (!currentStaffId || !selectedDate) return [];
-    // For consultation (no service selected), use consultation service for 30-min slot calculation
-    const effectiveServiceId = currentServiceId || CONSULTATION_SERVICE.id;
-    return calculateAvailableSlots(currentStaffId, effectiveServiceId, selectedDate);
-  }, [currentStaffId, currentServiceId, selectedDate]);
+  // Availability slots from backend API (with instant local fallback in mock mode)
+  const effectiveServiceId = currentServiceId || CONSULTATION_SERVICE.id;
+  const availabilityQuery = useQuery({
+    queryKey: ["availability", currentStaffId, effectiveServiceId, selectedDate],
+    queryFn: () => api.availability(currentStaffId!, effectiveServiceId, selectedDate),
+    enabled: Boolean(currentStaffId && selectedDate),
+    refetchInterval: 10_000,
+  });
+  const availableSlots = availabilityQuery.data ?? [];
 
   const categories = useMemo(() => {
     const cats = new Set<string>();

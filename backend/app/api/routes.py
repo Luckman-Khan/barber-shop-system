@@ -1,5 +1,5 @@
 from datetime import date, datetime, time, timedelta, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -17,7 +17,9 @@ from app.schemas.api import (
     AppointmentStatusUpdate,
     AvailabilitySlot,
     BookingCreate,
+    CustomerCancelRequest,
     DailyScheduleResponse,
+    ManualBusyCreate,
     ServiceCreate,
     ServiceRead,
     StaffRead,
@@ -30,9 +32,12 @@ from app.schemas.api import (
     normalize_indian_mobile_number,
 )
 from app.services.availability import (
+    IST,
+    WALK_IN_SERVICE_ID,
     assert_booking_slot_available,
     calculate_availability,
     ensure_utc,
+    get_or_create_special_service,
     get_service_or_404,
     get_staff_or_404,
 )
@@ -64,7 +69,7 @@ async def list_staff(db: AsyncSession = Depends(get_db)) -> list[StaffProfile]:
 @router.get("/availability", response_model=list[AvailabilitySlot])
 async def get_availability(
     staff_id: UUID,
-    service_id: UUID,
+    service_id: UUID | None = None,
     target_date: date = Query(alias="date"),
     db: AsyncSession = Depends(get_db),
 ) -> list[AvailabilitySlot]:
@@ -185,7 +190,7 @@ async def daily_schedule(
     current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF)),
     db: AsyncSession = Depends(get_db),
 ) -> DailyScheduleResponse:
-    day_start = datetime.combine(target_date, time.min, tzinfo=timezone.utc)
+    day_start = datetime.combine(target_date, time.min, tzinfo=IST).astimezone(timezone.utc)
     day_end = day_start + timedelta(days=1)
     
     query = (
@@ -245,6 +250,111 @@ async def update_appointment_status(
             raise HTTPException(status_code=403, detail="Staff can only modify their own assigned appointments")
 
     appointment.status = payload.status
+    appointment.action_token = None
+    await db.commit()
+    return await _load_appointment(db, appointment_id)
+
+
+@router.post("/admin/appointments/manual-busy", response_model=AppointmentRead, status_code=201)
+async def set_manual_busy(
+    payload: ManualBusyCreate,
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF)),
+    db: AsyncSession = Depends(get_db),
+) -> Appointment:
+    if current_user.role == UserRole.STAFF:
+        staff = await db.scalar(
+            select(StaffProfile).where(StaffProfile.user_id == current_user.id, StaffProfile.is_active.is_(True))
+        )
+        if staff is None:
+            raise HTTPException(status_code=403, detail="Staff profile not found")
+    else:
+        if payload.staff_id is None:
+            raise HTTPException(status_code=400, detail="staff_id is required for admin")
+        staff = await get_staff_or_404(db, payload.staff_id)
+
+    now = datetime.now(timezone.utc)
+    end_time = now + timedelta(minutes=payload.duration_minutes)
+    await assert_booking_slot_available(db, staff_id=staff.id, start_time=now, end_time=end_time)
+
+    walk_in_service = await get_or_create_special_service(
+        db,
+        WALK_IN_SERVICE_ID,
+        "Walk-in Service",
+        "Walk-in customer being served at the shop. Duration and price determined in-person.",
+    )
+    walk_in_customer = User(
+        name=payload.customer_name.strip() if payload.customer_name and payload.customer_name.strip() else "Walk-in Customer",
+        phone_number=f"walkin-{uuid4().hex[:12]}",
+        role=UserRole.CUSTOMER,
+    )
+    db.add(walk_in_customer)
+    await db.flush()
+
+    appointment = Appointment(
+        customer=walk_in_customer,
+        staff=staff,
+        service=walk_in_service,
+        start_time=now,
+        end_time=end_time,
+        status=AppointmentStatus.CONFIRMED,
+        notes=(
+            payload.notes.strip()
+            if payload.notes and payload.notes.strip()
+            else f"Walk-in: {payload.duration_minutes} min session"
+        ),
+    )
+    db.add(appointment)
+    await db.commit()
+    return await _load_appointment(db, appointment.id)
+
+
+@router.get("/appointments/by-phone", response_model=list[AppointmentRead])
+async def appointments_by_phone(
+    phone_number: str = Query(min_length=10, max_length=32),
+    db: AsyncSession = Depends(get_db),
+) -> list[Appointment]:
+    try:
+        normalized_phone = normalize_indian_mobile_number(phone_number)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    customer = await db.scalar(select(User).where(User.phone_number == normalized_phone))
+    if customer is None:
+        return []
+    return list(
+        await db.scalars(
+            select(Appointment)
+            .options(
+                selectinload(Appointment.customer),
+                selectinload(Appointment.service),
+                selectinload(Appointment.staff).selectinload(StaffProfile.user),
+            )
+            .where(Appointment.customer_id == customer.id)
+            .order_by(Appointment.start_time.desc())
+        )
+    )
+
+
+@router.post("/appointments/{appointment_id}/cancel", response_model=AppointmentRead)
+async def cancel_customer_appointment(
+    appointment_id: UUID,
+    payload: CustomerCancelRequest,
+    db: AsyncSession = Depends(get_db),
+) -> Appointment:
+    appointment = await db.scalar(
+        select(Appointment)
+        .options(selectinload(Appointment.customer))
+        .where(Appointment.id == appointment_id)
+        .with_for_update()
+    )
+    if appointment is None:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+    if appointment.customer.phone_number != payload.phone_number:
+        raise HTTPException(status_code=403, detail="Phone number does not match this appointment")
+    if appointment.status not in {AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED}:
+        raise HTTPException(status_code=400, detail="Only pending or confirmed appointments can be cancelled")
+
+    appointment.status = AppointmentStatus.CANCELLED
     appointment.action_token = None
     await db.commit()
     return await _load_appointment(db, appointment_id)

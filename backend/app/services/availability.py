@@ -42,8 +42,8 @@ def ensure_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-def combine_utc(day: date, value: time) -> datetime:
-    return datetime.combine(day, value, tzinfo=timezone.utc)
+def combine_ist(day: date, value: time) -> datetime:
+    return datetime.combine(day, value, tzinfo=IST).astimezone(timezone.utc)
 
 
 def subtract_range(source: TimeRange, blocker: TimeRange) -> list[TimeRange]:
@@ -78,7 +78,36 @@ def expand_slots(open_ranges: list[TimeRange], duration: timedelta) -> list[Time
     return slots
 
 
-async def get_service_or_404(db: AsyncSession, service_id: UUID) -> Service:
+CONSULTATION_SERVICE_ID = UUID("00000000-0000-4000-8000-00000000FFFE")
+WALK_IN_SERVICE_ID = UUID("00000000-0000-4000-8000-00000000FFFF")
+
+
+async def get_or_create_special_service(
+    db: AsyncSession, service_id: UUID, name: str, description: str
+) -> Service:
+    service = await db.scalar(select(Service).where(Service.id == service_id))
+    if service is None:
+        service = Service(
+            id=service_id,
+            name=name,
+            duration_minutes=30,
+            price=0,
+            description=description,
+            is_active=False,
+        )
+        db.add(service)
+        await db.flush()
+    return service
+
+
+async def get_service_or_404(db: AsyncSession, service_id: UUID | None) -> Service:
+    if service_id is None or service_id == CONSULTATION_SERVICE_ID:
+        return await get_or_create_special_service(
+            db,
+            CONSULTATION_SERVICE_ID,
+            "Consultation — Discuss with Barber",
+            "Open consultation slot. Discuss desired hairstyle with the barber at the shop.",
+        )
     service = await db.scalar(
         select(Service).where(Service.id == service_id, Service.is_active.is_(True))
     )
@@ -108,7 +137,7 @@ def appointment_overlap_query(
 
 
 async def calculate_availability(
-    db: AsyncSession, *, staff_id: UUID, service_id: UUID, target_date: date
+    db: AsyncSession, *, staff_id: UUID, service_id: UUID | None, target_date: date
 ) -> list[TimeRange]:
     today = current_ist_date()
     max_date = today + timedelta(days=MAX_BOOKING_DAYS)
@@ -121,7 +150,7 @@ async def calculate_availability(
     service = await get_service_or_404(db, service_id)
     await get_staff_or_404(db, staff_id)
 
-    day_start = datetime.combine(target_date, time.min, tzinfo=timezone.utc)
+    day_start = datetime.combine(target_date, time.min, tzinfo=IST).astimezone(timezone.utc)
     day_end = day_start + timedelta(days=1)
     schedules = (
         await db.scalars(
@@ -133,12 +162,12 @@ async def calculate_availability(
     ).all()
 
     working_ranges = [
-        TimeRange(combine_utc(target_date, schedule.start_time), combine_utc(target_date, schedule.end_time))
+        TimeRange(combine_ist(target_date, schedule.start_time), combine_ist(target_date, schedule.end_time))
         for schedule in schedules
         if not schedule.is_off and schedule.start_time < schedule.end_time
     ]
     break_ranges = [
-        TimeRange(combine_utc(target_date, schedule.start_time), combine_utc(target_date, schedule.end_time))
+        TimeRange(combine_ist(target_date, schedule.start_time), combine_ist(target_date, schedule.end_time))
         for schedule in schedules
         if schedule.is_off and schedule.start_time < schedule.end_time
     ]
