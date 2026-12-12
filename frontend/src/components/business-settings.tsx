@@ -32,8 +32,10 @@ export function BusinessSettings() {
   const [staffDraft, setStaffDraft] = useState({ name: "", phone_number: "", bio: "", chair_number: 1, color: colors[0], open_time: "09:00", close_time: "19:00", closed_days: [0] as number[] });
   const [editingStaff, setEditingStaff] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
 
   useEffect(() => {
+    setIsAdmin(getAuthUser()?.role === "ADMIN");
     setSettings(loadSettings());
     setServices(loadCustomServices());
     setStaff(loadCustomStaff());
@@ -85,7 +87,8 @@ export function BusinessSettings() {
     notifySaved();
   };
 
-  if (getAuthUser()?.role !== "ADMIN") return <div className="mx-auto max-w-xl px-4 py-16 text-center text-zinc-400">Business settings are available to the shop owner only.</div>;
+  if (isAdmin === null) return <div className="mx-auto max-w-xl px-4 py-16 text-center text-zinc-400">Loading settings...</div>;
+  if (!isAdmin) return <div className="mx-auto max-w-xl px-4 py-16 text-center text-zinc-400">Business settings are available to the shop owner only.</div>;
   const tabs = [{ id: "hours", label: "Hours & breaks", icon: Clock3 }, { id: "services", label: "Services & prices", icon: Scissors }, { id: "staff", label: "Staff & chairs", icon: Users }] as const;
 
   return <main className="min-h-screen bg-[#0d1117] px-4 py-8 text-zinc-100 sm:px-6"><div className="mx-auto max-w-6xl space-y-6">
