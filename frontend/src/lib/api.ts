@@ -29,6 +29,14 @@ export type Staff = {
   };
   bio: string | null;
   photo_url?: string | null;
+  chair_number?: number;
+  color?: string;
+  working_hours?: {
+    enabled?: boolean;
+    open_time?: string;
+    close_time?: string;
+    closed_days?: number[];
+  };
   is_available_today?: boolean;
   checked_in_today?: boolean;
   checked_out_today?: boolean;
