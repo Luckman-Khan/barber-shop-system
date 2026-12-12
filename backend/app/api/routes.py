@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.security import create_access_token, hash_pin, require_roles, verify_pin
 from app.db.session import get_db
-from app.models.entities import Appointment, Service, StaffProfile, StaffSchedule, User
+from app.models.entities import Appointment, Service, ShopSettingsModel, StaffProfile, StaffSchedule, User
 from app.models.enums import AppointmentStatus, UserRole
 from app.schemas.api import (
     ActionResponse,
@@ -19,9 +19,14 @@ from app.schemas.api import (
     BookingCreate,
     CustomerCancelRequest,
     DailyScheduleResponse,
+    DeviceBookingsLookup,
+    LunchBreakSchema,
     ManualBusyCreate,
     ServiceCreate,
     ServiceRead,
+    ServiceUpdate,
+    ShopSettingsSchema,
+    StaffCreate,
     StaffRead,
     StaffScheduleCreate,
     StaffScheduleRead,
@@ -36,7 +41,9 @@ from app.services.availability import (
     WALK_IN_SERVICE_ID,
     assert_booking_slot_available,
     calculate_availability,
+    current_ist_date,
     ensure_utc,
+    get_or_create_shop_settings,
     get_or_create_special_service,
     get_service_or_404,
     get_staff_or_404,
@@ -45,6 +52,43 @@ from app.services.notifications import notification_service
 
 
 router = APIRouter()
+
+
+@router.get("/settings", response_model=ShopSettingsSchema)
+async def get_shop_settings(db: AsyncSession = Depends(get_db)) -> ShopSettingsSchema:
+    settings = await get_or_create_shop_settings(db)
+    await db.commit()
+    return ShopSettingsSchema(
+        shop_name=settings.shop_name,
+        open_time=settings.open_time,
+        close_time=settings.close_time,
+        closed_days=list(settings.closed_days or []),
+        lunch_break=LunchBreakSchema(
+            enabled=settings.lunch_enabled,
+            start_time=settings.lunch_start,
+            end_time=settings.lunch_end,
+        ),
+        slot_duration_minutes=settings.slot_duration_minutes,
+    )
+
+
+@router.put("/admin/settings", response_model=ShopSettingsSchema)
+async def update_shop_settings(
+    payload: ShopSettingsSchema,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> ShopSettingsSchema:
+    settings = await get_or_create_shop_settings(db)
+    settings.shop_name = payload.shop_name.strip()
+    settings.open_time = payload.open_time
+    settings.close_time = payload.close_time
+    settings.closed_days = list(payload.closed_days)
+    settings.lunch_enabled = payload.lunch_break.enabled
+    settings.lunch_start = payload.lunch_break.start_time
+    settings.lunch_end = payload.lunch_break.end_time
+    settings.slot_duration_minutes = payload.slot_duration_minutes
+    await db.commit()
+    return payload
 
 
 @router.get("/services", response_model=list[ServiceRead])
@@ -85,6 +129,12 @@ async def book_appointment(
 ) -> Appointment:
     service = await get_service_or_404(db, payload.service_id)
     staff = await get_staff_or_404(db, payload.staff_id)
+    today_ist = current_ist_date()
+    if staff.checked_in_date != today_ist or staff.checked_out_date == today_ist:
+        raise HTTPException(
+            status_code=400,
+            detail="This barber is not checked in or has checked out for today.",
+        )
     start_time = ensure_utc(payload.start_time)
     end_time = start_time + timedelta(minutes=service.duration_minutes)
 
@@ -308,17 +358,14 @@ async def set_manual_busy(
     return await _load_appointment(db, appointment.id)
 
 
-@router.get("/appointments/by-phone", response_model=list[AppointmentRead])
-async def appointments_by_phone(
-    phone_number: str = Query(min_length=10, max_length=32),
+@router.post("/appointments/device-lookup", response_model=list[AppointmentRead])
+async def device_bookings_lookup(
+    payload: DeviceBookingsLookup,
     db: AsyncSession = Depends(get_db),
 ) -> list[Appointment]:
-    try:
-        normalized_phone = normalize_indian_mobile_number(phone_number)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    customer = await db.scalar(select(User).where(User.phone_number == normalized_phone))
+    if not payload.appointment_ids:
+        return []
+    customer = await db.scalar(select(User).where(User.phone_number == payload.phone_number))
     if customer is None:
         return []
     return list(
@@ -329,7 +376,10 @@ async def appointments_by_phone(
                 selectinload(Appointment.service),
                 selectinload(Appointment.staff).selectinload(StaffProfile.user),
             )
-            .where(Appointment.customer_id == customer.id)
+            .where(
+                Appointment.id.in_(payload.appointment_ids),
+                Appointment.customer_id == customer.id,
+            )
             .order_by(Appointment.start_time.desc())
         )
     )
@@ -373,6 +423,36 @@ async def upsert_service(
     return service
 
 
+@router.patch("/admin/services/{service_id}", response_model=ServiceRead)
+async def update_service(
+    service_id: UUID,
+    payload: ServiceUpdate,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> Service:
+    service = await db.scalar(select(Service).where(Service.id == service_id))
+    if service is None:
+        raise HTTPException(status_code=404, detail="Service not found")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(service, field, value)
+    await db.commit()
+    await db.refresh(service)
+    return service
+
+
+@router.delete("/admin/services/{service_id}", status_code=204)
+async def delete_service(
+    service_id: UUID,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    service = await db.scalar(select(Service).where(Service.id == service_id))
+    if service is None:
+        raise HTTPException(status_code=404, detail="Service not found")
+    service.is_active = False
+    await db.commit()
+
+
 @router.post("/admin/staff/schedule", response_model=StaffScheduleRead, status_code=201)
 async def configure_staff_schedule(
     payload: StaffScheduleCreate,
@@ -387,6 +467,168 @@ async def configure_staff_schedule(
     await db.commit()
     await db.refresh(schedule)
     return schedule
+
+
+@router.post("/admin/staff", response_model=StaffRead, status_code=201)
+async def create_staff_member(
+    payload: StaffCreate,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> StaffProfile:
+    existing_user = await db.scalar(
+        select(User)
+        .options(selectinload(User.staff_profile))
+        .where(User.phone_number == payload.phone_number)
+    )
+    if existing_user is not None:
+        if existing_user.role == UserRole.ADMIN:
+            raise HTTPException(status_code=409, detail="This phone number belongs to the shop owner.")
+        if existing_user.role == UserRole.CUSTOMER:
+            raise HTTPException(status_code=409, detail="This phone number is already registered as a customer.")
+        if existing_user.staff_profile and existing_user.staff_profile.is_active:
+            raise HTTPException(status_code=409, detail="An active barber with this phone number already exists.")
+
+        # Reactivate previously removed barber with fresh PIN setup
+        existing_user.name = payload.name.strip()
+        existing_user.pin_hash = None
+        existing_user.pin_failed_attempts = 0
+        existing_user.pin_locked_until = None
+        profile = existing_user.staff_profile
+        if profile is None:
+            profile = StaffProfile(
+                user=existing_user,
+                bio=payload.bio.strip() if payload.bio and payload.bio.strip() else None,
+                photo_url=payload.photo_url,
+                is_active=True,
+                specialties=[],
+            )
+            db.add(profile)
+        else:
+            profile.bio = payload.bio.strip() if payload.bio and payload.bio.strip() else None
+            profile.photo_url = payload.photo_url
+            profile.is_active = True
+        await db.commit()
+    else:
+        user = User(
+            name=payload.name.strip(),
+            phone_number=payload.phone_number,
+            role=UserRole.STAFF,
+            pin_hash=None,
+        )
+        profile = StaffProfile(
+            user=user,
+            bio=payload.bio.strip() if payload.bio and payload.bio.strip() else None,
+            photo_url=payload.photo_url,
+            is_active=True,
+            specialties=[],
+        )
+        db.add(profile)
+        await db.flush()
+
+        for weekday in range(6):
+            db.add(
+                StaffSchedule(
+                    staff_id=profile.id,
+                    day_of_week=weekday,
+                    start_time=time(9, 0),
+                    end_time=time(19, 0),
+                )
+            )
+            db.add(
+                StaffSchedule(
+                    staff_id=profile.id,
+                    day_of_week=weekday,
+                    start_time=time(13, 0),
+                    end_time=time(13, 30),
+                    is_off=True,
+                )
+            )
+        await db.commit()
+
+    loaded = await db.scalar(
+        select(StaffProfile)
+        .options(selectinload(StaffProfile.user), selectinload(StaffProfile.schedules))
+        .where(StaffProfile.id == profile.id)
+    )
+    assert loaded is not None
+    return loaded
+
+
+@router.delete("/admin/staff/{staff_id}", status_code=204)
+async def remove_staff_member(
+    staff_id: UUID,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    profile = await db.scalar(
+        select(StaffProfile)
+        .options(selectinload(StaffProfile.user))
+        .where(StaffProfile.id == staff_id, StaffProfile.is_active.is_(True))
+    )
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Barber not found")
+    profile.is_active = False
+    profile.user.pin_hash = None
+    await db.commit()
+
+
+@router.post("/admin/staff/check-in", response_model=StaffRead)
+async def staff_check_in(
+    staff_id: UUID | None = Query(None),
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF)),
+    db: AsyncSession = Depends(get_db),
+) -> StaffProfile:
+    if current_user.role == UserRole.STAFF:
+        profile = await db.scalar(
+            select(StaffProfile)
+            .options(selectinload(StaffProfile.user), selectinload(StaffProfile.schedules))
+            .where(StaffProfile.user_id == current_user.id, StaffProfile.is_active.is_(True))
+        )
+    else:
+        if staff_id is None:
+            raise HTTPException(status_code=400, detail="staff_id is required for admin")
+        profile = await db.scalar(
+            select(StaffProfile)
+            .options(selectinload(StaffProfile.user), selectinload(StaffProfile.schedules))
+            .where(StaffProfile.id == staff_id, StaffProfile.is_active.is_(True))
+        )
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Barber not found")
+
+    profile.checked_in_date = current_ist_date()
+    profile.checked_out_date = None
+    await db.commit()
+    await db.refresh(profile)
+    return profile
+
+
+@router.post("/admin/staff/check-out", response_model=StaffRead)
+async def staff_check_out(
+    staff_id: UUID | None = Query(None),
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF)),
+    db: AsyncSession = Depends(get_db),
+) -> StaffProfile:
+    if current_user.role == UserRole.STAFF:
+        profile = await db.scalar(
+            select(StaffProfile)
+            .options(selectinload(StaffProfile.user), selectinload(StaffProfile.schedules))
+            .where(StaffProfile.user_id == current_user.id, StaffProfile.is_active.is_(True))
+        )
+    else:
+        if staff_id is None:
+            raise HTTPException(status_code=400, detail="staff_id is required for admin")
+        profile = await db.scalar(
+            select(StaffProfile)
+            .options(selectinload(StaffProfile.user), selectinload(StaffProfile.schedules))
+            .where(StaffProfile.id == staff_id, StaffProfile.is_active.is_(True))
+        )
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Barber not found")
+
+    profile.checked_out_date = current_ist_date()
+    await db.commit()
+    await db.refresh(profile)
+    return profile
 
 
 @router.get("/customer/my-appointments", response_model=list[AppointmentRead])
@@ -419,9 +661,11 @@ async def pin_status(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     user = await db.scalar(
-        select(User).where(User.phone_number == normalized_phone)
+        select(User).options(selectinload(User.staff_profile)).where(User.phone_number == normalized_phone)
     )
     if user is None or user.role not in {UserRole.ADMIN, UserRole.STAFF}:
+        return PINStatusResponse(exists=False, has_pin=False)
+    if user.role == UserRole.STAFF and (user.staff_profile is None or not user.staff_profile.is_active):
         return PINStatusResponse(exists=False, has_pin=False)
     return PINStatusResponse(
         exists=True,
@@ -434,10 +678,12 @@ async def pin_status(
 @router.post("/auth/pin/setup", response_model=TokenResponse)
 async def pin_setup(payload: PINSetup, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     user = await db.scalar(
-        select(User).where(User.phone_number == payload.phone_number.strip()).with_for_update()
+        select(User).options(selectinload(User.staff_profile)).where(User.phone_number == payload.phone_number.strip()).with_for_update()
     )
     if user is None or user.role not in {UserRole.ADMIN, UserRole.STAFF}:
         raise HTTPException(status_code=404, detail="No staff or owner account found for this phone number")
+    if user.role == UserRole.STAFF and (user.staff_profile is None or not user.staff_profile.is_active):
+        raise HTTPException(status_code=403, detail="This barber account has been deactivated")
     if user.pin_hash is not None:
         raise HTTPException(status_code=409, detail="PIN is already set up. Please sign in with your PIN.")
 
@@ -452,10 +698,12 @@ async def pin_setup(payload: PINSetup, db: AsyncSession = Depends(get_db)) -> To
 async def pin_login(payload: PINLogin, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     now = datetime.now(timezone.utc)
     user = await db.scalar(
-        select(User).where(User.phone_number == payload.phone_number.strip()).with_for_update()
+        select(User).options(selectinload(User.staff_profile)).where(User.phone_number == payload.phone_number.strip()).with_for_update()
     )
     if user is None or user.role not in {UserRole.ADMIN, UserRole.STAFF} or user.pin_hash is None:
         raise HTTPException(status_code=401, detail="Invalid phone number or PIN")
+    if user.role == UserRole.STAFF and (user.staff_profile is None or not user.staff_profile.is_active):
+        raise HTTPException(status_code=403, detail="This barber account has been deactivated")
     if user.pin_locked_until is not None and user.pin_locked_until > now:
         raise HTTPException(status_code=429, detail="Too many failed PIN attempts. Please try again later.")
     if not verify_pin(payload.pin, user.pin_hash):

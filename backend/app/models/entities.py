@@ -1,8 +1,9 @@
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, Numeric, String, Text, Time
+from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Integer, Numeric, String, Text, Time
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import Uuid
@@ -30,8 +31,26 @@ class StaffProfile(UUIDPrimaryKeyMixin, Base):
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     bio: Mapped[str | None] = mapped_column(Text)
+    photo_url: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    checked_in_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    checked_out_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     specialties: Mapped[list[UUID]] = mapped_column(ARRAY(Uuid(as_uuid=True)), default=list, nullable=False)
+
+    @property
+    def checked_in_today(self) -> bool:
+        today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        return self.checked_in_date == today
+
+    @property
+    def checked_out_today(self) -> bool:
+        today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        return self.checked_out_date == today
+
+    @property
+    def is_available_today(self) -> bool:
+        today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        return self.checked_in_date == today and self.checked_out_date != today
 
     user: Mapped[User] = relationship(back_populates="staff_profile", lazy="selectin")
     schedules: Mapped[list["StaffSchedule"]] = relationship(
@@ -61,6 +80,8 @@ class Service(UUIDPrimaryKeyMixin, Base):
     duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    image_url: Mapped[str | None] = mapped_column(Text)
+    category: Mapped[str | None] = mapped_column(String(80))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     appointments: Mapped[list["Appointment"]] = relationship(back_populates="service")
@@ -88,3 +109,17 @@ class Appointment(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     customer: Mapped[User] = relationship(back_populates="appointments", lazy="selectin")
     staff: Mapped[StaffProfile] = relationship(back_populates="appointments", lazy="selectin")
     service: Mapped[Service] = relationship(back_populates="appointments", lazy="selectin")
+
+
+class ShopSettingsModel(Base):
+    __tablename__ = "shop_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    shop_name: Mapped[str] = mapped_column(String(160), default="Blade & Chair", nullable=False)
+    open_time: Mapped[str] = mapped_column(String(8), default="09:00", nullable=False)
+    close_time: Mapped[str] = mapped_column(String(8), default="19:00", nullable=False)
+    closed_days: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=lambda: [0], nullable=False)
+    lunch_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    lunch_start: Mapped[str] = mapped_column(String(8), default="13:00", nullable=False)
+    lunch_end: Mapped[str] = mapped_column(String(8), default="13:30", nullable=False)
+    slot_duration_minutes: Mapped[int] = mapped_column(Integer, default=30, nullable=False)

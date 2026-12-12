@@ -38,12 +38,15 @@ import {
   getAvailableDateOptions,
   getLastCustomerPhone,
   getRestoredActiveBooking,
+  hasBeenReminded,
   isCustomerMode,
   loadStore,
+  markAsReminded,
   mockServices,
   mockStaff,
   playNotificationChime,
   saveCustomerSession,
+  sendBrowserNotification,
   type Appointment,
   type RealtimeEvent,
   type Service,
@@ -163,7 +166,7 @@ export function CustomerBooking() {
     window.addEventListener("barber_realtime_event", handleRealtime);
     window.addEventListener("barber_data_updated", handleDataUpdate);
 
-    // Poll backend every 5s while waiting for barber response across separate devices
+    // Poll backend every 15s while waiting for barber response across separate devices
     const pollTimer =
       appointment.status === "PENDING"
         ? setInterval(async () => {
@@ -174,18 +177,49 @@ export function CustomerBooking() {
                 setAppointment(latest);
                 if (latest.status === "CONFIRMED") {
                   playNotificationChime();
+                  sendBrowserNotification(
+                    "Booking Confirmed!",
+                    `Your ${latest.service.name} at ${formatTime(latest.start_time)} is confirmed.`,
+                    `cust-conf-${latest.id}`,
+                  );
+                } else if (latest.status === "DECLINED") {
+                  sendBrowserNotification(
+                    "Booking Declined",
+                    "The barber could not accept this slot. Please pick another time.",
+                    `cust-dec-${latest.id}`,
+                  );
                 }
               }
             } catch {
               /* ignore transient poll error */
             }
-          }, 5000)
+          }, 15000)
         : null;
+
+    const checkCustomerReminder = () => {
+      if (appointment.status !== "CONFIRMED") return;
+      const diffMin = Math.round((new Date(appointment.start_time).getTime() - Date.now()) / 60000);
+      if (diffMin > 0 && diffMin <= 10) {
+        const remKey = `cust-rem-${appointment.id}`;
+        if (!hasBeenReminded(remKey)) {
+          markAsReminded(remKey);
+          playNotificationChime();
+          sendBrowserNotification(
+            `Haircut in ${diffMin} min`,
+            `Your ${appointment.service.name} starts at ${formatTime(appointment.start_time)}.`,
+            remKey,
+          );
+        }
+      }
+    };
+    checkCustomerReminder();
+    const reminderTimer = setInterval(checkCustomerReminder, 30_000);
 
     return () => {
       window.removeEventListener("barber_realtime_event", handleRealtime);
       window.removeEventListener("barber_data_updated", handleDataUpdate);
       if (pollTimer) clearInterval(pollTimer);
+      clearInterval(reminderTimer);
     };
   }, [appointment]);
 
@@ -239,7 +273,7 @@ export function CustomerBooking() {
     queryKey: ["availability", currentStaffId, effectiveServiceId, selectedDate],
     queryFn: () => api.availability(currentStaffId!, effectiveServiceId, selectedDate),
     enabled: Boolean(currentStaffId && selectedDate),
-    refetchInterval: 10_000,
+    refetchInterval: 30_000,
   });
   const availableSlots = availabilityQuery.data ?? [];
 
@@ -645,24 +679,37 @@ export function CustomerBooking() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               {activeStaffList.map((item) => {
                 const isSelected = staff?.id === item.id;
+                const isAvailable = item.is_available_today !== false;
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    disabled={!isAvailable}
                     onClick={() => {
+                      if (!isAvailable) return;
                       setSelectedStaffId(item.id);
                       setStep(2);
                     }}
                     className={`p-5 rounded-2xl border text-left transition-all duration-200 flex flex-col justify-between group relative ${
-                      isSelected
-                        ? "bg-orange-500/15 border-orange-500 ring-2 ring-orange-500/40 shadow-xl shadow-orange-500/10"
-                        : "bg-zinc-900/60 border-zinc-800 hover:bg-zinc-900 hover:border-zinc-700"
+                      !isAvailable
+                        ? "bg-zinc-900/30 border-zinc-800/60 opacity-55 cursor-not-allowed"
+                        : isSelected
+                          ? "bg-orange-500/15 border-orange-500 ring-2 ring-orange-500/40 shadow-xl shadow-orange-500/10"
+                          : "bg-zinc-900/60 border-zinc-800 hover:bg-zinc-900 hover:border-zinc-700"
                     }`}
                   >
                     <div className="flex items-start gap-3.5">
-                      <div className="h-12 w-12 rounded-xl bg-gradient-to-tr from-[#FF5722] to-orange-700 flex items-center justify-center font-bold text-white shadow-md">
-                        {item.user.name.charAt(0)}
-                      </div>
+                      {item.photo_url ? (
+                        <img
+                          src={item.photo_url}
+                          alt={item.user.name}
+                          className="h-12 w-12 rounded-xl object-cover border border-zinc-700 shadow-md shrink-0"
+                        />
+                      ) : (
+                        <div className="h-12 w-12 rounded-xl bg-gradient-to-tr from-[#FF5722] to-orange-700 flex items-center justify-center font-bold text-white shadow-md shrink-0">
+                          {item.user.name.charAt(0)}
+                        </div>
+                      )}
                       <div>
                         <span className="font-bold text-base text-zinc-100 group-hover:text-orange-400 transition-colors block">
                           {item.user.name}
@@ -678,10 +725,18 @@ export function CustomerBooking() {
                     </p>
 
                     <div className="mt-4 pt-3 border-t border-zinc-800/80 flex items-center justify-between text-xs">
-                      <span className="text-emerald-400 font-medium">Available next 6 days</span>
-                      <span className="text-orange-400 font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-                        Choose <ChevronRight className="h-3 w-3" />
-                      </span>
+                      {isAvailable ? (
+                        <>
+                          <span className="text-emerald-400 font-medium">Available today</span>
+                          <span className="text-orange-400 font-semibold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+                            Choose <ChevronRight className="h-3 w-3" />
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-zinc-500 font-medium">
+                          {item.checked_out_today ? "Checked out for today" : "Offline — Not checked in"}
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
@@ -690,12 +745,12 @@ export function CustomerBooking() {
           </div>
         )}
 
-        {/* Step 2: Pick Date & Time (Slots Load Instantly with 0ms delay) */}
+        {/* Step 2: Pick Time (Today Only) */}
         {step === 2 && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
-                <h2 className="text-xl font-bold text-zinc-100 font-sans">Step 3: Pick Date & Time</h2>
+                <h2 className="text-xl font-bold text-zinc-100 font-sans">Step 3: Pick Time</h2>
                 <p className="text-xs text-zinc-400">
                   With <strong className="text-zinc-200">{staff?.user.name}</strong> for{" "}
                   {isConsultation ? (
@@ -710,50 +765,11 @@ export function CustomerBooking() {
               </Button>
             </div>
 
-            {/* 6-Day Horizon Selector */}
-            <div>
-              <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400 block mb-2">
-                Available Dates (Next 6 Days Only)
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
-                {dateOptions.map((opt) => {
-                  const isSelected = selectedDate === opt.date;
-                  return (
-                    <button
-                      key={opt.date}
-                      type="button"
-                      onClick={() => {
-                        setSelectedDate(opt.date);
-                        setSlot(null);
-                      }}
-                      className={`p-3 rounded-xl border text-left transition-all ${
-                        isSelected
-                          ? "bg-orange-500/15 border-orange-500 text-orange-200 shadow-md ring-1 ring-orange-500/50"
-                          : "bg-zinc-900/60 border-zinc-800 text-zinc-300 hover:bg-zinc-800 hover:border-zinc-700"
-                      }`}
-                    >
-                      <div className="text-[11px] font-semibold text-zinc-400 flex items-center justify-between">
-                        <span>{opt.dayName}</span>
-                        {opt.isToday && (
-                          <span className="text-[9px] bg-orange-500/20 text-orange-400 px-1 rounded uppercase font-bold">
-                            Today
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1 font-mono text-xs sm:text-sm font-semibold tracking-tight text-zinc-100">
-                        {opt.label.split("(")[0].trim()}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Slots Grid (Automatically Loaded Instantly in IST) */}
+            {/* Slots Grid (Today) */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  Open Slots on {selectedDate}
+                  Open Slots Today ({selectedDate})
                 </label>
                 <span className="text-xs text-zinc-500 font-mono">
                   {availableSlots.length} slots available

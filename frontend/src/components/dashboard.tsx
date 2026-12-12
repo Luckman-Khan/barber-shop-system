@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -32,22 +32,33 @@ import {
   Radio,
   ExternalLink,
   Volume2,
+  Camera,
+  Trash2,
+  QrCode,
+  Printer,
+  Copy,
+  LogIn,
+  LogOut,
 } from "lucide-react";
 
 import {
   api,
   calculateDailySchedule,
   calculateStaffTimelineFromAppointments,
+  defaultShopSettings,
   demoAccounts,
   formatMoney,
   formatTime,
   getAvailableDateOptions,
   getAuthUser,
+  hasBeenReminded,
   logoutUser,
   loadCustomStaff,
+  markAsReminded,
   mockStaff,
   type Staff,
   playNotificationChime,
+  sendBrowserNotification,
   type Appointment,
   type AppointmentStatus,
   type AuthUser,
@@ -85,6 +96,72 @@ export function Dashboard() {
   const [walkInNotes, setWalkInNotes] = useState("");
   const [walkInSubmitting, setWalkInSubmitting] = useState(false);
   const [walkInError, setWalkInError] = useState<string | null>(null);
+
+  // Admin: Manage Barbers modal state
+  const [showManageBarbers, setShowManageBarbers] = useState(false);
+  const [newBarberName, setNewBarberName] = useState("");
+  const [newBarberPhone, setNewBarberPhone] = useState("");
+  const [newBarberBio, setNewBarberBio] = useState("");
+  const [newBarberPhoto, setNewBarberPhoto] = useState<string | null>(null);
+  const [barberSaving, setBarberSaving] = useState(false);
+  const [barberRemovingId, setBarberRemovingId] = useState<string | null>(null);
+  const [barberError, setBarberError] = useState<string | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  // Admin: Shop QR Code modal state
+  const [showQrModal, setShowQrModal] = useState(false);
+  const [qrBookingUrl, setQrBookingUrl] = useState("");
+  const [qrCopied, setQrCopied] = useState(false);
+  const [checkTogglePending, setCheckTogglePending] = useState(false);
+
+  const closeCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setCameraOpen(false);
+  };
+
+  const openCamera = async () => {
+    setBarberError(null);
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setBarberError("Camera is not supported in this browser. Please use Upload Photo.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user" },
+      });
+      streamRef.current = stream;
+      setCameraOpen(true);
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+      });
+    } catch {
+      setBarberError("Could not access camera. Please allow camera permission or use Upload Photo.");
+    }
+  };
+
+  const capturePhoto = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const size = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const minSide = Math.min(video.videoWidth, video.videoHeight);
+    const sx = (video.videoWidth - minSide) / 2;
+    const sy = (video.videoHeight - minSide) / 2;
+    ctx.drawImage(video, sx, sy, minSide, minSide, 0, 0, size, size);
+    setNewBarberPhoto(canvas.toDataURL("image/jpeg", 0.82));
+    closeCamera();
+  };
 
   // Real-time cross-tab notification alert
   const [incomingAlert, setIncomingAlert] = useState<{
@@ -160,6 +237,7 @@ export function Dashboard() {
     queryKey: ["staff"],
     queryFn: api.staff,
     initialData: mockStaff,
+    refetchInterval: 30_000,
   });
   const activeStaffList = staffQuery.data ?? mockStaff;
 
@@ -189,7 +267,7 @@ export function Dashboard() {
     queryKey: ["daily-schedule", selectedDate, effectiveFilter, currentUser?.id],
     queryFn: () => api.dailySchedule(selectedDate, effectiveFilter),
     initialData: initialSchedule,
-    refetchInterval: 5_000,
+    refetchInterval: 30_000,
   });
 
   const mutation = useMutation({
@@ -205,6 +283,51 @@ export function Dashboard() {
   const confirmed = appointments.filter((appointment) => appointment.status === "CONFIRMED");
   const completed = appointments.filter((appointment) => appointment.status === "COMPLETED");
 
+  // Detect new incoming pending bookings from backend polling + 10-min reminders
+  const seenPendingIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const currentPendingIds = new Set(pending.map((a) => a.id));
+    if (seenPendingIdsRef.current === null) {
+      seenPendingIdsRef.current = currentPendingIds;
+      return;
+    }
+    for (const appt of pending) {
+      if (!seenPendingIdsRef.current.has(appt.id)) {
+        playNotificationChime();
+        sendBrowserNotification(
+          "New Booking Request",
+          `${appt.customer.name} • ${appt.service.name} at ${formatTime(appt.start_time)}`,
+          `new-booking-${appt.id}`,
+        );
+      }
+    }
+    seenPendingIdsRef.current = currentPendingIds;
+  }, [pending]);
+
+  useEffect(() => {
+    const checkReminders = () => {
+      const nowMs = Date.now();
+      for (const appt of confirmed) {
+        const diffMin = Math.round((new Date(appt.start_time).getTime() - nowMs) / 60000);
+        if (diffMin > 0 && diffMin <= 10) {
+          const remKey = `staff-rem-${appt.id}`;
+          if (!hasBeenReminded(remKey)) {
+            markAsReminded(remKey);
+            playNotificationChime();
+            sendBrowserNotification(
+              `Appointment in ${diffMin} min`,
+              `${appt.customer.name} • ${appt.service.name} at ${formatTime(appt.start_time)}`,
+              remKey,
+            );
+          }
+        }
+      }
+    };
+    checkReminders();
+    const timer = setInterval(checkReminders, 30_000);
+    return () => clearInterval(timer);
+  }, [confirmed]);
+
   const totalRevenue = completed.reduce(
     (sum, a) => sum + Number(a.service.price),
     0
@@ -214,11 +337,19 @@ export function Dashboard() {
     mutation.mutate({ id: appointment.id, status });
   };
 
-  // Staff Timelines Calculation from live schedule appointments
+  const settingsQuery = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.settings,
+    initialData: defaultShopSettings,
+  });
+  const shopSettings = settingsQuery.data ?? defaultShopSettings;
+
+  // Staff Timelines Calculation from live schedule appointments + dynamic shop settings
   const staffTimelines = useMemo(() => {
+    const slotStep = shopSettings.slot_duration_minutes || 30;
     if (currentUser?.role === "STAFF") {
       return currentStaffProfile
-        ? [calculateStaffTimelineFromAppointments(currentStaffProfile, selectedDate, appointments, 30)]
+        ? [calculateStaffTimelineFromAppointments(currentStaffProfile, selectedDate, appointments, slotStep, shopSettings)]
         : [];
     }
 
@@ -228,9 +359,9 @@ export function Dashboard() {
         : activeStaffList.filter((s) => s.id === effectiveFilter);
 
     return activeStaff.map((staff) =>
-      calculateStaffTimelineFromAppointments(staff, selectedDate, appointments, 30)
+      calculateStaffTimelineFromAppointments(staff, selectedDate, appointments, slotStep, shopSettings)
     );
-  }, [selectedDate, effectiveFilter, currentUser, currentStaffProfile, activeStaffList, appointments]);
+  }, [selectedDate, effectiveFilter, currentUser, currentStaffProfile, activeStaffList, appointments, shopSettings]);
 
   // Calculate per-staff summary metrics for Shop Owner tracking
   const staffTrackingOverview = useMemo(() => {
@@ -243,8 +374,17 @@ export function Dashboard() {
       const staffCompleted = staffAppts.filter((a) => a.status === "COMPLETED");
       const staffRevenue = staffCompleted.reduce((sum, a) => sum + Number(a.service.price), 0);
 
-      const timeline = calculateStaffTimelineFromAppointments(staff, selectedDate, appointments, 30);
-      const openSlots = timeline.slots.filter((s) => s.status === "available").length;
+      const timeline = calculateStaffTimelineFromAppointments(
+        staff,
+        selectedDate,
+        appointments,
+        shopSettings.slot_duration_minutes || 30,
+        shopSettings,
+      );
+      const openSlots =
+        staff.is_available_today === false
+          ? 0
+          : timeline.slots.filter((s) => s.status === "available").length;
 
       // Real-time live status: is this barber cutting hair right now or free?
       const nowMs = Date.now();
@@ -430,32 +570,104 @@ export function Dashboard() {
               </p>
             </div>
 
-            {/* Actions: Owner has NO barber walk-in ability; Barber has Set Busy (Walk-in) */}
-            <div className="flex items-center gap-2">
+            {/* Actions: Owner has Manage Barbers + QR; Barber has Check-In/Out + Set Busy (Walk-in) */}
+            <div className="flex flex-wrap items-center gap-2">
               {!isOwner ? (
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    const staffId = currentUser?.role === "STAFF"
-                      ? (currentStaffProfile?.id ?? currentUser.staff_id ?? "")
-                      : activeStaffList[0]?.id || "";
-                    setWalkInStaffId(staffId);
-                    setWalkInCustomerName("");
-                    setWalkInDuration(30);
-                    setWalkInCustomDuration("");
-                    setWalkInNotes("");
-                    setWalkInError(null);
-                    setShowWalkInModal(true);
-                  }}
-                  className="h-9 text-xs bg-amber-600 hover:bg-amber-500 text-white font-bold gap-1.5 shadow-md shadow-amber-500/20"
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  + Set Busy (Walk-in)
-                </Button>
+                <>
+                  {currentStaffProfile?.is_available_today ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={checkTogglePending}
+                      onClick={async () => {
+                        setCheckTogglePending(true);
+                        try {
+                          await api.checkOutStaff(currentStaffProfile.id);
+                          await queryClient.invalidateQueries({ queryKey: ["staff"] });
+                        } finally {
+                          setCheckTogglePending(false);
+                        }
+                      }}
+                      className="h-9 text-xs border-rose-800/60 bg-rose-950/30 text-rose-300 hover:bg-rose-950/60 font-bold gap-1.5"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      {checkTogglePending ? "Updating..." : "Check Out for Today"}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      disabled={checkTogglePending}
+                      onClick={async () => {
+                        setCheckTogglePending(true);
+                        try {
+                          await api.checkInStaff(currentStaffProfile?.id);
+                          await queryClient.invalidateQueries({ queryKey: ["staff"] });
+                        } finally {
+                          setCheckTogglePending(false);
+                        }
+                      }}
+                      className="h-9 text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-bold gap-1.5 shadow-md shadow-emerald-500/20"
+                    >
+                      <LogIn className="h-3.5 w-3.5" />
+                      {checkTogglePending
+                        ? "Checking In..."
+                        : currentStaffProfile?.checked_out_today
+                          ? "Re-open Chair (Check In)"
+                          : "Check In for Today"}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      const staffId = currentUser?.role === "STAFF"
+                        ? (currentStaffProfile?.id ?? currentUser.staff_id ?? "")
+                        : activeStaffList[0]?.id || "";
+                      setWalkInStaffId(staffId);
+                      setWalkInCustomerName("");
+                      setWalkInDuration(30);
+                      setWalkInCustomDuration("");
+                      setWalkInNotes("");
+                      setWalkInError(null);
+                      setShowWalkInModal(true);
+                    }}
+                    className="h-9 text-xs bg-amber-600 hover:bg-amber-500 text-white font-bold gap-1.5 shadow-md shadow-amber-500/20"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    + Set Busy (Walk-in)
+                  </Button>
+                </>
               ) : (
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-400">
-                  <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="font-mono text-zinc-300">Live Telemetry Active</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setBarberError(null);
+                      setShowManageBarbers(true);
+                    }}
+                    className="h-9 text-xs bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold gap-1.5 shadow-md shadow-orange-500/20"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    Manage Barbers
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (typeof window !== "undefined" && !qrBookingUrl) {
+                        setQrBookingUrl(window.location.origin);
+                      }
+                      setQrCopied(false);
+                      setShowQrModal(true);
+                    }}
+                    className="h-9 text-xs border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-semibold gap-1.5"
+                  >
+                    <QrCode className="h-3.5 w-3.5 text-orange-400" />
+                    Shop QR Code
+                  </Button>
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-400">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="font-mono text-zinc-300">Live Telemetry Active</span>
+                  </div>
                 </div>
               )}
             </div>
@@ -465,6 +677,16 @@ export function Dashboard() {
 
       {/* ─── Main Content Container ─── */}
       <div className="mx-auto max-w-7xl px-4 sm:px-6 space-y-6">
+        {/* ─── Barber Offline / Checked Out Banner ─── */}
+        {!isOwner && currentStaffProfile && !currentStaffProfile.is_available_today && (
+          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/40 text-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span>
+              {currentStaffProfile.checked_out_today
+                ? "You are Checked Out for today. Customers cannot book any more slots with you today."
+                : "You are currently Offline. Tap Check In for Today when you arrive at the shop to start receiving bookings."}
+            </span>
+          </div>
+        )}
         {/* ─── Realtime Incoming Booking Notification Alert ─── */}
         {incomingAlert && (
           <div className="p-4 rounded-xl bg-gradient-to-r from-orange-600/30 via-amber-600/20 to-orange-600/30 border-2 border-orange-500/70 shadow-xl shadow-orange-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in slide-in-from-top-3 duration-300">
@@ -602,13 +824,18 @@ export function Dashboard() {
                       <tr key={item.staff.id} className="hover:bg-zinc-800/30 transition-colors">
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-2.5">
-                            <div className="h-7 w-7 rounded-full bg-gradient-to-tr from-[#FF5722] to-amber-600 flex items-center justify-center font-bold text-white text-[11px]">
-                              {item.staff.user.name.charAt(0)}
-                            </div>
-                            <div>
-                              <div className="font-bold text-zinc-100">{item.staff.user.name}</div>
-                              <div className="text-[10px] text-zinc-400 font-mono">{item.staff.user.phone_number}</div>
-                            </div>
+                            {item.staff.photo_url ? (
+                              <img
+                                src={item.staff.photo_url}
+                                alt={item.staff.user.name}
+                                className="h-7 w-7 rounded-full object-cover border border-zinc-700 shrink-0"
+                              />
+                            ) : (
+                              <div className="h-7 w-7 rounded-full bg-gradient-to-tr from-[#FF5722] to-amber-600 flex items-center justify-center font-bold text-white text-[11px] shrink-0">
+                                {item.staff.user.name.charAt(0)}
+                              </div>
+                            )}
+                            <div className="font-bold text-zinc-100">{item.staff.user.name}</div>
                           </div>
                         </td>
                         <td className="py-3 px-3">
@@ -638,16 +865,16 @@ export function Dashboard() {
                                 {item.liveState.detail}
                               </span>
                             </div>
+                          ) : item.staff.is_available_today === false ? (
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-900 text-zinc-400 border border-zinc-700 text-[11px] font-semibold w-fit">
+                              <span className="h-2 w-2 rounded-full bg-zinc-500" />
+                              {item.staff.checked_out_today ? "Checked Out" : "Not Checked In"}
+                            </span>
                           ) : (
-                            <div className="flex flex-col">
-                              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700 text-[11px] font-semibold w-fit">
-                                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                                Free / Idle
-                              </span>
-                              <span className="text-[10px] text-zinc-500 mt-0.5">
-                                {item.liveState.detail}
-                              </span>
-                            </div>
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700 text-[11px] font-semibold w-fit">
+                              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                              Free / Idle
+                            </span>
                           )}
                         </td>
                         <td className="py-3 px-3">
@@ -772,46 +999,6 @@ export function Dashboard() {
           </div>
         )}
 
-        {/* ─── Sleek Minimalist Date Selector ─── */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Schedule Date
-            </span>
-            <span className="text-xs text-zinc-500 font-mono">IST Date: {selectedDate}</span>
-          </div>
-
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-            {dateOptions.map((opt) => {
-              const isSelected = selectedDate === opt.date;
-              return (
-                <button
-                  key={opt.date}
-                  type="button"
-                  onClick={() => setSelectedDate(opt.date)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-2 border ${
-                    isSelected
-                      ? "bg-[#FF5722] text-white border-orange-500 shadow-md shadow-orange-500/25 ring-1 ring-orange-400"
-                      : "bg-zinc-900/80 hover:bg-zinc-800 text-zinc-300 border-zinc-800"
-                  }`}
-                >
-                  <span>{opt.dayName}</span>
-                  <span className="opacity-75 font-mono text-[11px]">
-                    {opt.label.split("(")[0].trim()}
-                  </span>
-                  {opt.isToday && (
-                    <span className={`text-[9px] px-1 py-0.2 rounded uppercase font-bold ${
-                      isSelected ? "bg-black/30 text-white" : "bg-orange-500/20 text-orange-400"
-                    }`}>
-                      Today
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
           {/* Barber Chair Selector: ONLY VISIBLE TO SHOP OWNER (Admin) */}
           {isOwner && (
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -856,8 +1043,8 @@ export function Dashboard() {
               </h2>
               <p className="text-xs text-zinc-400">
                 {isOwner
-                  ? "Real-time IST availability slots across all tracked chairs (09:00 AM - 07:00 PM)."
-                  : "Your real-time IST appointment schedule and chair bookings for this day."}
+                  ? `Real-time availability slots across all tracked chairs (${shopSettings.open_time} - ${shopSettings.close_time}).`
+                  : `Your real-time appointment schedule and chair bookings (${shopSettings.open_time} - ${shopSettings.close_time}).`}
               </p>
             </div>
 
@@ -880,19 +1067,37 @@ export function Dashboard() {
 
           <div className="space-y-4">
             {staffTimelines.map((timeline) => {
+              const isCheckedIn = timeline.staff.is_available_today !== false;
               const bookedCount = timeline.slots.filter((s) => s.status === "booked").length;
-              const availableCount = timeline.slots.filter((s) => s.status === "available").length;
+              const availableCount = isCheckedIn
+                ? timeline.slots.filter((s) => s.status === "available").length
+                : 0;
 
               return (
                 <Card key={timeline.staff.id} className="border-zinc-800 bg-zinc-900/70 overflow-hidden shadow-md">
                   <CardContent className="p-4 sm:p-5 space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        <div className="h-8 w-8 rounded-lg bg-gradient-to-tr from-[#FF5722] to-orange-700 flex items-center justify-center font-bold text-white text-xs">
-                          {timeline.staff.user.name.charAt(0)}
-                        </div>
+                        {timeline.staff.photo_url ? (
+                          <img
+                            src={timeline.staff.photo_url}
+                            alt={timeline.staff.user.name}
+                            className="h-8 w-8 rounded-lg object-cover border border-zinc-700 shrink-0"
+                          />
+                        ) : (
+                          <div className="h-8 w-8 rounded-lg bg-gradient-to-tr from-[#FF5722] to-orange-700 flex items-center justify-center font-bold text-white text-xs shrink-0">
+                            {timeline.staff.user.name.charAt(0)}
+                          </div>
+                        )}
                         <div>
-                          <span className="font-bold text-sm text-zinc-100">{timeline.staff.user.name}</span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-sm text-zinc-100">{timeline.staff.user.name}</span>
+                            {!isCheckedIn && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-400 font-semibold">
+                                {timeline.staff.checked_out_today ? "Checked Out" : "Not Checked In"}
+                              </span>
+                            )}
+                          </div>
                           <span className="text-[11px] text-zinc-400 block font-mono">
                             {isOwner ? "Master Barber Chair" : "Your Assigned Chair"}
                           </span>
@@ -900,7 +1105,9 @@ export function Dashboard() {
                       </div>
 
                       <div className="flex items-center gap-3 text-xs font-mono">
-                        <span className="text-emerald-400">{availableCount} Open</span>
+                        <span className={isCheckedIn ? "text-emerald-400" : "text-zinc-500"}>
+                          {availableCount} Open
+                        </span>
                         <span className="text-amber-400">{bookedCount} Booked</span>
                       </div>
                     </div>
@@ -909,15 +1116,20 @@ export function Dashboard() {
                     <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 lg:grid-cols-10 gap-2 pt-2">
                       {timeline.slots.map((slot) => {
                         const appt = slot.appointment;
+                        const isOfflineSlot = slot.status === "available" && !isCheckedIn;
                         return (
                           <div
                             key={slot.start_time}
-                            className={`p-2 rounded-lg border text-center transition-all flex flex-col justify-center min-h-[52px] ${getSlotBadgeStyle(
-                              slot
-                            )}`}
+                            className={`p-2 rounded-lg border text-center transition-all flex flex-col justify-center min-h-[52px] ${
+                              isOfflineSlot
+                                ? "bg-zinc-900/40 border-zinc-800/60 text-zinc-600"
+                                : getSlotBadgeStyle(slot)
+                            }`}
                             title={
                               appt
                                 ? `${appt.customer.name} - ${appt.service.name} (${formatTime(slot.start_time)})`
+                                : isOfflineSlot
+                                ? `OFFLINE (${formatTime(slot.start_time)})`
                                 : `${slot.status.toUpperCase()} (${formatTime(slot.start_time)})`
                             }
                           >
@@ -931,6 +1143,8 @@ export function Dashboard() {
                                   : appt?.service.id === CONSULTATION_SERVICE.id
                                   ? "Consult"
                                   : appt?.customer.name || "Booked")
+                                : isOfflineSlot
+                                ? "Offline"
                                 : slot.status === "available"
                                 ? "Open"
                                 : slot.status === "completed"
@@ -1342,6 +1556,399 @@ export function Dashboard() {
                   </>
                 )}
               </Button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ─── Admin: Manage Barbers Modal ─── */}
+      {showManageBarbers && isOwner && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
+          onClick={() => {
+            closeCamera();
+            setShowManageBarbers(false);
+          }}
+        >
+          <div
+            className="relative max-w-2xl w-full max-h-[90vh] overflow-y-auto bg-zinc-900 border border-zinc-700/80 rounded-2xl shadow-2xl animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="p-5 pb-3 border-b border-zinc-800 flex items-center justify-between sticky top-0 bg-zinc-900 z-10">
+              <div className="flex items-center gap-2.5">
+                <div className="h-10 w-10 rounded-xl bg-orange-500/20 border border-orange-500/40 flex items-center justify-center text-orange-400">
+                  <Users className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-white">Manage Barbers</h3>
+                  <p className="text-xs text-zinc-400">
+                    Add or remove barbers. New barbers will set up their own 4-digit PIN on first login.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+            closeCamera();
+            setShowManageBarbers(false);
+          }}
+                className="h-8 w-8 rounded-full bg-zinc-800 text-zinc-400 hover:text-white hover:bg-zinc-700 flex items-center justify-center transition-colors"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-6">
+              {barberError && (
+                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs flex items-center gap-2">
+                  <AlertCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+                  <span>{barberError}</span>
+                </div>
+              )}
+
+              {/* Add Barber Form */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newBarberName.trim() || !newBarberPhone.trim()) {
+                    setBarberError("Name and Indian mobile number are required.");
+                    return;
+                  }
+                  setBarberSaving(true);
+                  setBarberError(null);
+                  try {
+                    await api.createStaff({
+                      name: newBarberName.trim(),
+                      phone_number: newBarberPhone.trim(),
+                      bio: newBarberBio.trim() || undefined,
+                      photo_url: newBarberPhoto,
+                    });
+                    setNewBarberName("");
+                    setNewBarberPhone("");
+                    setNewBarberBio("");
+                    setNewBarberPhoto(null);
+                    await queryClient.invalidateQueries({ queryKey: ["staff"] });
+                    await queryClient.invalidateQueries({ queryKey: ["daily-schedule"] });
+                  } catch (err) {
+                    setBarberError(err instanceof Error ? err.message : "Failed to add barber.");
+                  } finally {
+                    setBarberSaving(false);
+                  }
+                }}
+                className="p-4 rounded-xl bg-zinc-950/60 border border-zinc-800 space-y-4"
+              >
+                <h4 className="text-xs font-bold uppercase tracking-wider text-orange-400">
+                  + Add New Barber
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs text-zinc-300 block mb-1.5">Full Name *</Label>
+                    <Input
+                      type="text"
+                      value={newBarberName}
+                      onChange={(e) => setNewBarberName(e.target.value)}
+                      placeholder="e.g. Rahul Sharma"
+                      className="bg-zinc-900 border-zinc-800 text-zinc-100 text-sm"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs text-zinc-300 block mb-1.5">Mobile Number *</Label>
+                    <Input
+                      type="tel"
+                      value={newBarberPhone}
+                      onChange={(e) => setNewBarberPhone(e.target.value)}
+                      placeholder="+91 98765 43210"
+                      className="bg-zinc-900 border-zinc-800 text-zinc-100 text-sm"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                  <div>
+                    <Label className="text-xs text-zinc-300 block mb-1.5">Short Bio (optional)</Label>
+                    <Input
+                      type="text"
+                      value={newBarberBio}
+                      onChange={(e) => setNewBarberBio(e.target.value)}
+                      placeholder="e.g. Skin fades & beard styling"
+                      className="bg-zinc-900 border-zinc-800 text-zinc-100 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs text-zinc-300 block mb-1.5">Barber Photo (optional)</Label>
+                    <div className="flex items-center gap-3">
+                      {newBarberPhoto ? (
+                        <img
+                          src={newBarberPhoto}
+                          alt="Preview"
+                          className="h-11 w-11 rounded-xl object-cover border border-zinc-700 shrink-0"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={openCamera}
+                          title="Click to take photo with camera"
+                          className="h-11 w-11 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-dashed border-zinc-700 hover:border-orange-500/60 flex items-center justify-center text-zinc-400 hover:text-orange-400 shrink-0 transition-colors"
+                        >
+                          <Camera className="h-4 w-4" />
+                        </button>
+                      )}
+                      <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-200 border border-zinc-700 transition-colors">
+                        <Camera className="h-3.5 w-3.5 text-orange-400" />
+                        <span>{newBarberPhoto ? "Change Photo" : "Upload Photo"}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              const img = new window.Image();
+                              img.onload = () => {
+                                const size = 256;
+                                const canvas = document.createElement("canvas");
+                                canvas.width = size;
+                                canvas.height = size;
+                                const ctx = canvas.getContext("2d");
+                                if (!ctx) return;
+                                const minSide = Math.min(img.width, img.height);
+                                const sx = (img.width - minSide) / 2;
+                                const sy = (img.height - minSide) / 2;
+                                ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+                                setNewBarberPhoto(canvas.toDataURL("image/jpeg", 0.82));
+                              };
+                              img.src = reader.result as string;
+                            };
+                            reader.readAsDataURL(file);
+                          }}
+                        />
+                      </label>
+                      {newBarberPhoto && (
+                        <button
+                          type="button"
+                          onClick={() => setNewBarberPhoto(null)}
+                          className="text-xs text-zinc-400 hover:text-rose-400"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {cameraOpen && (
+                  <div className="p-3 rounded-xl bg-zinc-900 border border-zinc-800 space-y-3">
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="w-full max-h-56 rounded-lg object-cover bg-black"
+                    />
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={closeCamera}
+                        className="text-xs text-zinc-400"
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={capturePhoto}
+                        className="bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold gap-1.5"
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        Capture Photo
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <Button
+                    type="submit"
+                    disabled={barberSaving}
+                    className="bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-xs px-5 h-9 gap-1.5"
+                  >
+                    {barberSaving ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Adding...
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="h-3.5 w-3.5" />
+                        Add Barber
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </form>
+
+              {/* Active Barbers List */}
+              <div className="space-y-2.5">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                  Active Barbers ({activeStaffList.length})
+                </h4>
+                <div className="space-y-2">
+                  {activeStaffList.map((barber) => (
+                    <div
+                      key={barber.id}
+                      className="flex items-center justify-between gap-3 p-3 rounded-xl bg-zinc-950/50 border border-zinc-800"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        {barber.photo_url ? (
+                          <img
+                            src={barber.photo_url}
+                            alt={barber.user.name}
+                            className="h-10 w-10 rounded-xl object-cover border border-zinc-700 shrink-0"
+                          />
+                        ) : (
+                          <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-[#FF5722] to-orange-700 flex items-center justify-center font-bold text-white text-sm shrink-0">
+                            {barber.user.name.charAt(0)}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-zinc-100 truncate">{barber.user.name}</p>
+                          <p className="text-xs font-mono text-zinc-400">{barber.user.phone_number}</p>
+                        </div>
+                      </div>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={barberRemovingId === barber.id}
+                        onClick={async () => {
+                          setBarberRemovingId(barber.id);
+                          setBarberError(null);
+                          try {
+                            await api.deleteStaff(barber.id);
+                            await queryClient.invalidateQueries({ queryKey: ["staff"] });
+                            await queryClient.invalidateQueries({ queryKey: ["daily-schedule"] });
+                          } catch (err) {
+                            setBarberError(err instanceof Error ? err.message : "Failed to remove barber.");
+                          } finally {
+                            setBarberRemovingId(null);
+                          }
+                        }}
+                        className="h-8 text-xs border-rose-900/50 bg-rose-950/20 text-rose-300 hover:bg-rose-950/40 hover:text-rose-200 gap-1 shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {barberRemovingId === barber.id ? "Removing..." : "Remove"}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* ─── Admin: Printable Shop QR Code Modal ─── */}
+      {showQrModal && isOwner && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 print:bg-white print:p-0"
+          onClick={() => setShowQrModal(false)}
+        >
+          <style>{`@media print { body * { visibility: hidden; } #qr-poster-card, #qr-poster-card * { visibility: visible; } #qr-poster-card { position: fixed; inset: 0; margin: auto; box-shadow: none !important; border: none !important; } }`}</style>
+          <div
+            className="relative max-w-md w-full bg-zinc-900 border border-zinc-700/80 rounded-2xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 print:border-0 print:shadow-none"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 pb-3 border-b border-zinc-800 flex items-center justify-between print:hidden">
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-xl bg-orange-500/20 border border-orange-500/40 flex items-center justify-center text-orange-400">
+                  <QrCode className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">Front-Desk QR Code</h3>
+                  <p className="text-xs text-zinc-400">Print and place at your shop counter for walk-ins.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQrModal(false)}
+                className="h-8 w-8 rounded-full bg-zinc-800 text-zinc-400 hover:text-white hover:bg-zinc-700 flex items-center justify-center transition-colors"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="print:hidden">
+                <Label className="text-xs text-zinc-300 block mb-1.5">Booking Link</Label>
+                <Input
+                  type="url"
+                  value={qrBookingUrl}
+                  onChange={(e) => setQrBookingUrl(e.target.value)}
+                  placeholder="https://yourbarbershop.vercel.app"
+                  className="bg-zinc-950 border-zinc-800 text-zinc-100 text-xs font-mono"
+                />
+              </div>
+
+              {/* Printable White Poster Card */}
+              <div
+                id="qr-poster-card"
+                className="rounded-2xl bg-white text-zinc-950 p-6 text-center space-y-3 border border-zinc-200 shadow-inner"
+              >
+                <div className="text-xl font-black tracking-tight uppercase">
+                  BARBER<span className="text-[#FF5722]">SHOP</span>
+                </div>
+                <p className="text-xs font-semibold text-zinc-600 uppercase tracking-widest">
+                  Scan to Book Your Haircut
+                </p>
+                <div className="mx-auto w-56 h-56 rounded-xl border border-zinc-200 p-2 bg-white flex items-center justify-center">
+                  {qrBookingUrl ? (
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=8&data=${encodeURIComponent(qrBookingUrl)}`}
+                      alt="Shop booking QR code"
+                      className="w-full h-full object-contain"
+                    />
+                  ) : null}
+                </div>
+                <p className="text-[11px] font-mono text-zinc-500 break-all">{qrBookingUrl}</p>
+                <p className="text-xs text-zinc-600">
+                  Pick your style, barber &amp; time slot in 30 seconds.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1 print:hidden">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (typeof navigator !== "undefined" && qrBookingUrl) {
+                      void navigator.clipboard.writeText(qrBookingUrl);
+                      setQrCopied(true);
+                      setTimeout(() => setQrCopied(false), 2000);
+                    }
+                  }}
+                  className="flex-1 h-9 text-xs border-zinc-700 bg-zinc-950 text-zinc-200 hover:bg-zinc-800 gap-1.5"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  {qrCopied ? "Copied!" : "Copy Link"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => window.print()}
+                  className="flex-1 h-9 text-xs bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold gap-1.5"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Print Poster
+                </Button>
+              </div>
             </div>
           </div>
         </div>

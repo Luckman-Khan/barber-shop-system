@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 
@@ -13,8 +13,6 @@ import {
   Sparkles,
   ArrowRight,
   RefreshCw,
-  Phone,
-  Search,
 } from "lucide-react";
 import {
   api,
@@ -24,47 +22,33 @@ import {
   formatMoney,
   getAuthUser,
   getLastCustomerPhone,
-  normalizeIndianMobileNumber,
-  setLastCustomerPhone,
+  type Staff,
 } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 
 export function CustomerPortal() {
-  const [user, setUser] = useState<AuthUser | null>(() => {
-    if (typeof window !== "undefined") {
-      return getAuthUser();
-    }
-    return null;
-  });
-  const [lookupPhone, setLookupPhone] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      return getAuthUser()?.phone_number ?? getLastCustomerPhone() ?? "";
-    }
-    return "";
-  });
-  const [phoneInput, setPhoneInput] = useState<string>(() => {
-    if (typeof window !== "undefined") {
-      return getAuthUser()?.phone_number ?? getLastCustomerPhone() ?? "";
-    }
-    return "";
-  });
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [lookupPhone, setLookupPhone] = useState<string>("");
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [staffList, setStaffList] = useState<Staff[]>([]);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
-  const [lookupError, setLookupError] = useState<string | null>(null);
 
-  const loadCustomerData = async (overridePhone?: string) => {
+  const loadCustomerData = async () => {
     const activeUser = getAuthUser();
     setUser(activeUser);
 
-    const activePhone = overridePhone ?? activeUser?.phone_number ?? getLastCustomerPhone() ?? lookupPhone;
+    const activePhone = activeUser?.phone_number ?? getLastCustomerPhone() ?? "";
+    setLookupPhone(activePhone);
     if (activePhone) {
-      setLookupPhone(activePhone);
       try {
-        const list = await api.customerAppointments(activePhone);
+        const [list, staff] = await Promise.all([
+          api.customerAppointments(activePhone),
+          api.staff(),
+        ]);
         setAppointments(list);
+        setStaffList(staff);
       } catch {
         setAppointments([]);
       }
@@ -86,20 +70,7 @@ export function CustomerPortal() {
       window.removeEventListener("barber_data_updated", handleDataUpdate);
       window.removeEventListener("barber_auth_updated", handleDataUpdate);
     };
-  }, [lookupPhone]);
-
-  const handlePhoneLookup = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setLookupError(null);
-    try {
-      const normalized = normalizeIndianMobileNumber(phoneInput);
-      setLastCustomerPhone(normalized);
-      setPhoneInput(normalized);
-      void loadCustomerData(normalized);
-    } catch (err) {
-      setLookupError(err instanceof Error ? err.message : "Enter a valid Indian mobile number.");
-    }
-  };
+  }, []);
 
   const handleCancelAppointment = async (appointmentId: string) => {
     try {
@@ -164,8 +135,8 @@ export function CustomerPortal() {
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
             {lookupPhone
-              ? <>Showing bookings for <strong className="text-zinc-200 font-mono">{lookupPhone}</strong></>
-              : "Enter your Indian mobile number below to view your bookings."}
+              ? <>Bookings made on this device for <strong className="text-zinc-200 font-mono">{lookupPhone}</strong></>
+              : "Bookings you make on this device will appear here automatically."}
           </p>
         </div>
 
@@ -173,7 +144,7 @@ export function CustomerPortal() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => loadCustomerData()}
+            onClick={() => void loadCustomerData()}
             className="h-9 text-xs gap-1.5 border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -187,29 +158,6 @@ export function CustomerPortal() {
           </Link>
         </div>
       </div>
-
-      {/* Phone Lookup Bar */}
-      <form onSubmit={handlePhoneLookup} className="flex flex-col sm:flex-row gap-2 p-4 rounded-xl border border-zinc-800 bg-zinc-900/50">
-        <div className="relative flex-1">
-          <Phone className="h-4 w-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
-          <Input
-            type="tel"
-            value={phoneInput}
-            onChange={(e) => setPhoneInput(e.target.value)}
-            placeholder="Enter your mobile number (e.g. +91 98765 43210)"
-            className="pl-9 bg-zinc-950 border-zinc-800 text-sm"
-          />
-        </div>
-        <Button type="submit" size="sm" className="h-11 px-5 bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-semibold gap-1.5">
-          <Search className="h-3.5 w-3.5" />
-          Find My Bookings
-        </Button>
-      </form>
-      {lookupError && (
-        <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
-          {lookupError}
-        </p>
-      )}
 
       {actionNotice && (
         <div className="p-4 rounded-xl bg-orange-500/15 border border-orange-500/30 text-orange-200 text-sm flex items-center justify-between animate-in fade-in duration-200">
@@ -281,12 +229,7 @@ export function CustomerPortal() {
 
                         <div className="flex items-center gap-1.5">
                           <User className="h-3.5 w-3.5 text-sky-400" />
-                          <span>Barber Staff</span>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <Phone className="h-3.5 w-3.5 text-zinc-500" />
-                          <span className="font-mono">{appt.customer.phone_number}</span>
+                          <span>{staffList.find((s) => s.id === appt.staff_id)?.user.name ?? "Barber"}</span>
                         </div>
                       </div>
 

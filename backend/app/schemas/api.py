@@ -39,7 +39,19 @@ class ServiceCreate(BaseModel):
     duration_minutes: int = Field(gt=0, le=480)
     price: Decimal = Field(max_digits=10, decimal_places=2)
     description: str = ""
+    image_url: str | None = None
+    category: str | None = None
     is_active: bool = True
+
+
+class ServiceUpdate(BaseModel):
+    name: str | None = None
+    duration_minutes: int | None = Field(default=None, gt=0, le=480)
+    price: Decimal | None = Field(default=None, max_digits=10, decimal_places=2)
+    description: str | None = None
+    image_url: str | None = None
+    category: str | None = None
+    is_active: bool | None = None
 
 
 class ServiceRead(ServiceCreate):
@@ -68,9 +80,25 @@ class StaffRead(BaseModel):
     id: UUID
     user: UserRead
     bio: str | None
+    photo_url: str | None = None
     is_active: bool
+    is_available_today: bool = False
+    checked_in_today: bool = False
+    checked_out_today: bool = False
     specialties: list[UUID]
     schedules: list[StaffScheduleRead] = []
+
+
+class StaffCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    phone_number: str = Field(min_length=10, max_length=32)
+    bio: str | None = None
+    photo_url: str | None = None
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_indian_mobile_number(cls, value: str) -> str:
+        return normalize_indian_mobile_number(value)
 
 
 class AvailabilitySlot(BaseModel):
@@ -100,6 +128,16 @@ class ManualBusyCreate(BaseModel):
 
 
 class CustomerCancelRequest(BaseModel):
+    phone_number: str = Field(min_length=10, max_length=32)
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_indian_mobile_number(cls, value: str) -> str:
+        return normalize_indian_mobile_number(value)
+
+
+class DeviceBookingsLookup(BaseModel):
+    appointment_ids: list[UUID] = Field(default_factory=list, max_length=50)
     phone_number: str = Field(min_length=10, max_length=32)
 
     @field_validator("phone_number")
@@ -169,3 +207,18 @@ class PINStatusResponse(BaseModel):
     has_pin: bool
     name: str | None = None
     role: UserRole | None = None
+
+
+class LunchBreakSchema(BaseModel):
+    enabled: bool = True
+    start_time: str = Field(default="13:00", pattern=r"^\d{2}:\d{2}$")
+    end_time: str = Field(default="13:30", pattern=r"^\d{2}:\d{2}$")
+
+
+class ShopSettingsSchema(BaseModel):
+    shop_name: str = Field(default="Blade & Chair", min_length=1, max_length=160)
+    open_time: str = Field(default="09:00", pattern=r"^\d{2}:\d{2}$")
+    close_time: str = Field(default="19:00", pattern=r"^\d{2}:\d{2}$")
+    closed_days: list[int] = Field(default_factory=lambda: [0])
+    lunch_break: LunchBreakSchema = Field(default_factory=LunchBreakSchema)
+    slot_duration_minutes: int = Field(default=30, ge=5, le=120)

@@ -12,22 +12,22 @@ from app.models.enums import UserRole
 
 
 SERVICES = [
-    ("Korean Layered Flow", 40, "38.00", "Soft scissor-textured layered flow with natural drape, curtain fringe, and weightless volume."),
-    ("High Skin Fade", 30, "32.00", "Crisp foil-shaver razor skin fade on sides with sharp symmetry and precision edge lineup."),
-    ("Low Fade with Fringes", 35, "35.00", "Subtle low drop fade paired with textured messy forward fringe and temple blending."),
-    ("Classic Low Taper", 30, "30.00", "Tailored neckline and sideburns taper preserving natural volume and shape on top."),
-    ("Modern Spiky Texture", 30, "32.00", "Defined piecey texture styled upward with matte clay and graduated mid-fade contrast."),
-    ("Executive Pompadour", 45, "42.00", "Sweeping high-volume classic pompadour with immaculate razor side parting and polish."),
-    ("Messy Textured Quiff", 35, "36.00", "Effortless fingers-through brushed quiff with textured crown and tapered temple transition."),
-    ("Textured French Crop", 30, "34.00", "Blunt horizontal micro-fringe with heavy point-cutting and high skin fade contrast."),
-    ("Modern Curly Mullet", 45, "44.00", "Temple taper fade with defined cascading curls and dramatic length through the nape."),
-    ("Trendy Wolf Cut", 50, "46.00", "Voluminous shaggy layers with shattered fringe and face-contouring textured silhouette."),
-    ("Precision Buzz & Lineup", 20, "24.00", "Clean uniform clipper buzz cut finished with surgical straight-razor edge and beard blend."),
-    ("Shaggy Layered Waves", 40, "38.00", "Casual relaxed scissor layers designed for wavy texture, effortless flow and feathering."),
-    ("Low Fade High Top", 35, "36.00", "Sculpted high volume on top paired with a clean graduated low fade along sides."),
-    ("Classic Mullet Flow", 40, "40.00", "Classic straight-hair mullet with feathered sideburns and full length back flow."),
-    ("Volume Brush-Up Quiff", 35, "38.00", "Dense vertical lift with blow-dried front volume and tapered side profile."),
-    ("Taper Fade with Messy Top", 35, "34.00", "Messy point-cut crown styling seamlessly blending into a tight temple and nape taper."),
+    ("Korean Layered Flow", 40, "180.00", "Soft scissor-textured layered flow with natural drape, curtain fringe, and weightless volume."),
+    ("High Skin Fade", 30, "150.00", "Crisp foil-shaver razor skin fade on sides with sharp symmetry and precision edge lineup."),
+    ("Low Fade with Fringes", 35, "150.00", "Subtle low drop fade paired with textured messy forward fringe and temple blending."),
+    ("Classic Low Taper", 30, "120.00", "Tailored neckline and sideburns taper preserving natural volume and shape on top."),
+    ("Modern Spiky Texture", 30, "130.00", "Defined piecey texture styled upward with matte clay and graduated mid-fade contrast."),
+    ("Executive Pompadour", 45, "180.00", "Sweeping high-volume classic pompadour with immaculate razor side parting and polish."),
+    ("Messy Textured Quiff", 35, "150.00", "Effortless fingers-through brushed quiff with textured crown and tapered temple transition."),
+    ("Textured French Crop", 30, "140.00", "Blunt horizontal micro-fringe with heavy point-cutting and high skin fade contrast."),
+    ("Modern Curly Mullet", 45, "190.00", "Temple taper fade with defined cascading curls and dramatic length through the nape."),
+    ("Trendy Wolf Cut", 50, "200.00", "Voluminous shaggy layers with shattered fringe and face-contouring textured silhouette."),
+    ("Precision Buzz & Lineup", 20, "100.00", "Clean uniform clipper buzz cut finished with surgical straight-razor edge and beard blend."),
+    ("Shaggy Layered Waves", 40, "170.00", "Casual relaxed scissor layers designed for wavy texture, effortless flow and feathering."),
+    ("Low Fade High Top", 35, "160.00", "Sculpted high volume on top paired with a clean graduated low fade along sides."),
+    ("Classic Mullet Flow", 40, "170.00", "Classic straight-hair mullet with feathered sideburns and full length back flow."),
+    ("Volume Brush-Up Quiff", 35, "160.00", "Dense vertical lift with blow-dried front volume and tapered side profile."),
+    ("Taper Fade with Messy Top", 35, "140.00", "Messy point-cut crown styling seamlessly blending into a tight temple and nape taper."),
 ]
 
 

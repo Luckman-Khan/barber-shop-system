@@ -12,7 +12,7 @@ import {
   Shield,
   Settings,
 } from "lucide-react";
-import { AuthUser, getAuthUser, isCustomerMode, logoutUser } from "@/lib/api";
+import { AuthUser, ensureNotificationPermissionOnce, getAuthUser, isCustomerMode, logoutUser } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
 export function AppHeader() {
@@ -25,6 +25,11 @@ export function AppHeader() {
   useEffect(() => {
     setUser(getAuthUser());
     setCustomerMode(isCustomerMode());
+    void ensureNotificationPermissionOnce();
+    const handleFirstInteraction = () => {
+      void ensureNotificationPermissionOnce();
+    };
+    window.addEventListener("pointerdown", handleFirstInteraction, { once: true });
     const handleAuthChange = () => {
       setUser(getAuthUser());
     };

@@ -147,7 +147,7 @@ export function LoginView() {
             <CardContent>
               <form className="space-y-5" onSubmit={handlePhoneCheck}>
                 <div>
-                  <Label htmlFor="phone-number">Registered Indian mobile number</Label>
+                  <Label htmlFor="phone-number">Registered mobile number</Label>
                   <Input id="phone-number" type="tel" autoComplete="tel" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+91 98000 01001" className="mt-2 bg-zinc-950" required />
                 </div>
                 {error && <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}

@@ -7,11 +7,11 @@ from fastapi import HTTPException
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Appointment, Service, StaffProfile, StaffSchedule
+from app.models.entities import Appointment, Service, ShopSettingsModel, StaffProfile, StaffSchedule
 from app.models.enums import AppointmentStatus
 
 IST = ZoneInfo("Asia/Kolkata")
-MAX_BOOKING_DAYS = 6  # Today + up to 6 days ahead (7 days total)
+MAX_BOOKING_DAYS = 0  # Today only
 BLOCKING_STATUSES = (
     AppointmentStatus.PENDING,
     AppointmentStatus.CONFIRMED,
@@ -68,14 +68,34 @@ def subtract_many(open_ranges: list[TimeRange], blockers: list[TimeRange]) -> li
     return ranges
 
 
-def expand_slots(open_ranges: list[TimeRange], duration: timedelta) -> list[TimeRange]:
+def expand_slots(
+    open_ranges: list[TimeRange], duration: timedelta, step: timedelta | None = None
+) -> list[TimeRange]:
+    increment = step or duration
     slots: list[TimeRange] = []
     for open_range in open_ranges:
         cursor = open_range.start
         while cursor + duration <= open_range.end:
             slots.append(TimeRange(cursor, cursor + duration))
-            cursor += duration
+            cursor += increment
     return slots
+
+
+def parse_hhmm(value: str, fallback: time) -> time:
+    try:
+        hour_str, min_str = value.split(":")
+        return time(int(hour_str), int(min_str))
+    except (ValueError, TypeError):
+        return fallback
+
+
+async def get_or_create_shop_settings(db: AsyncSession) -> ShopSettingsModel:
+    settings = await db.scalar(select(ShopSettingsModel).where(ShopSettingsModel.id == 1))
+    if settings is None:
+        settings = ShopSettingsModel(id=1)
+        db.add(settings)
+        await db.flush()
+    return settings
 
 
 CONSULTATION_SERVICE_ID = UUID("00000000-0000-4000-8000-00000000FFFE")
@@ -144,35 +164,39 @@ async def calculate_availability(
     if target_date < today or target_date > max_date:
         raise HTTPException(
             status_code=400,
-            detail=f"Bookings can only be scheduled between today ({today}) and {max_date} (next 6 days).",
+            detail=f"Bookings are only available for today ({today}).",
         )
 
     service = await get_service_or_404(db, service_id)
-    await get_staff_or_404(db, staff_id)
+    staff = await get_staff_or_404(db, staff_id)
+    if target_date == today and (staff.checked_in_date != today or staff.checked_out_date == today):
+        return []
+    shop_settings = await get_or_create_shop_settings(db)
+
+    # Convert Python weekday (Mon=0..Sun=6) to JS getDay() (Sun=0..Sat=6)
+    js_day_of_week = (target_date.weekday() + 1) % 7
+    if js_day_of_week in (shop_settings.closed_days or []):
+        return []
+
+    open_t = parse_hhmm(shop_settings.open_time, time(9, 0))
+    close_t = parse_hhmm(shop_settings.close_time, time(19, 0))
+    if open_t >= close_t:
+        return []
 
     day_start = datetime.combine(target_date, time.min, tzinfo=IST).astimezone(timezone.utc)
     day_end = day_start + timedelta(days=1)
-    schedules = (
-        await db.scalars(
-            select(StaffSchedule).where(
-                StaffSchedule.staff_id == staff_id,
-                StaffSchedule.day_of_week == target_date.weekday(),
-            )
-        )
-    ).all()
 
     working_ranges = [
-        TimeRange(combine_ist(target_date, schedule.start_time), combine_ist(target_date, schedule.end_time))
-        for schedule in schedules
-        if not schedule.is_off and schedule.start_time < schedule.end_time
+        TimeRange(combine_ist(target_date, open_t), combine_ist(target_date, close_t))
     ]
-    break_ranges = [
-        TimeRange(combine_ist(target_date, schedule.start_time), combine_ist(target_date, schedule.end_time))
-        for schedule in schedules
-        if schedule.is_off and schedule.start_time < schedule.end_time
-    ]
-    if not working_ranges:
-        return []
+    break_ranges: list[TimeRange] = []
+    if shop_settings.lunch_enabled:
+        lunch_start_t = parse_hhmm(shop_settings.lunch_start, time(13, 0))
+        lunch_end_t = parse_hhmm(shop_settings.lunch_end, time(13, 30))
+        if lunch_start_t < lunch_end_t:
+            break_ranges.append(
+                TimeRange(combine_ist(target_date, lunch_start_t), combine_ist(target_date, lunch_end_t))
+            )
 
     appointments = (
         await db.scalars(
@@ -190,14 +214,46 @@ async def calculate_availability(
         blockers.append(TimeRange(day_start, now_utc))
 
     open_ranges = subtract_many(working_ranges, blockers)
-    return expand_slots(open_ranges, timedelta(minutes=service.duration_minutes))
+    duration = timedelta(minutes=service.duration_minutes)
+    step = timedelta(minutes=shop_settings.slot_duration_minutes or 30)
+
+    # Regular shop grid slots (aligned to open_time + k * step)
+    slots: list[TimeRange] = []
+    seen_starts: set[datetime] = set()
+
+    # Dynamic immediate slot if barber is free right now (rounded up to next 5-min mark)
+    if target_date == today and open_ranges:
+        now_ist = now_utc.astimezone(IST).replace(second=0, microsecond=0)
+        rem = now_ist.minute % 5
+        add_mins = 5 - rem if rem != 0 else 5
+        immediate_start = (now_ist + timedelta(minutes=add_mins)).astimezone(timezone.utc)
+        immediate_end = immediate_start + duration
+        if any(r.start <= immediate_start and immediate_end <= r.end for r in open_ranges):
+            slots.append(TimeRange(immediate_start, immediate_end))
+            seen_starts.add(immediate_start)
+
+    # Grid-aligned slots from shop open_time
+    grid_cursor = combine_ist(target_date, open_t)
+    shop_close_utc = combine_ist(target_date, close_t)
+    while grid_cursor + duration <= shop_close_utc:
+        grid_end = grid_cursor + duration
+        if (
+            grid_cursor not in seen_starts
+            and any(r.start <= grid_cursor and grid_end <= r.end for r in open_ranges)
+        ):
+            slots.append(TimeRange(grid_cursor, grid_end))
+            seen_starts.add(grid_cursor)
+        grid_cursor += step
+
+    return slots
 
 
 async def assert_booking_slot_available(
     db: AsyncSession, *, staff_id: UUID, start_time: datetime, end_time: datetime
 ) -> None:
     now_utc = datetime.now(timezone.utc)
-    if start_time < now_utc:
+    # 5-minute grace window so a slot picked just before the minute turns still confirms
+    if start_time < now_utc - timedelta(minutes=5):
         raise HTTPException(status_code=400, detail="Cannot book an appointment in the past")
 
     today = current_ist_date()
@@ -206,7 +262,7 @@ async def assert_booking_slot_available(
     if slot_date < today or slot_date > max_date:
         raise HTTPException(
             status_code=400,
-            detail=f"Appointments can only be made up to the next 6 days (until {max_date})",
+            detail=f"Bookings are only available for today ({today}).",
         )
 
     overlaps = (

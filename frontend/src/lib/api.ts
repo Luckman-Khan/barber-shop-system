@@ -28,6 +28,10 @@ export type Staff = {
     role: UserRole;
   };
   bio: string | null;
+  photo_url?: string | null;
+  is_available_today?: boolean;
+  checked_in_today?: boolean;
+  checked_out_today?: boolean;
   specialties: string[];
 };
 
@@ -133,7 +137,7 @@ export type TokenResponse = {
   user: AuthUser;
 };
 
-export const MAX_BOOKING_DAYS = 6; // Today + next 6 days (7 days total)
+export const MAX_BOOKING_DAYS = 0; // Today only
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
 const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS !== "false";
@@ -143,7 +147,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000001",
     name: "Korean Layered Flow",
     duration_minutes: 40,
-    price: "38.00",
+    price: "180.00",
     description: "Soft scissor-textured layered flow with natural drape, curtain fringe, and weightless volume.",
     is_active: true,
     image_url: "/hairstyles/Korean_layered_flow.jpg",
@@ -154,7 +158,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000002",
     name: "High Skin Fade",
     duration_minutes: 30,
-    price: "32.00",
+    price: "150.00",
     description: "Crisp foil-shaver razor skin fade on sides with sharp symmetry and precision edge lineup.",
     is_active: true,
     image_url: "/hairstyles/high_skin_fade.png",
@@ -165,7 +169,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000003",
     name: "Low Fade with Fringes",
     duration_minutes: 35,
-    price: "35.00",
+    price: "150.00",
     description: "Subtle low drop fade paired with textured messy forward fringe and temple blending.",
     is_active: true,
     image_url: "/hairstyles/LowFade_fringes.jpg",
@@ -176,7 +180,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000004",
     name: "Classic Low Taper",
     duration_minutes: 30,
-    price: "30.00",
+    price: "120.00",
     description: "Tailored neckline and sideburns taper preserving natural volume and shape on top.",
     is_active: true,
     image_url: "/hairstyles/Low_taper.jpg",
@@ -187,7 +191,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000005",
     name: "Modern Spiky Texture",
     duration_minutes: 30,
-    price: "32.00",
+    price: "130.00",
     description: "Defined piecey texture styled upward with matte clay and graduated mid-fade contrast.",
     is_active: true,
     image_url: "/hairstyles/spiky.png",
@@ -198,7 +202,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000006",
     name: "Executive Pompadour",
     duration_minutes: 45,
-    price: "42.00",
+    price: "180.00",
     description: "Sweeping high-volume classic pompadour with immaculate razor side parting and polish.",
     is_active: true,
     image_url: "/hairstyles/pompadour.png",
@@ -209,7 +213,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000007",
     name: "Messy Textured Quiff",
     duration_minutes: 35,
-    price: "36.00",
+    price: "150.00",
     description: "Effortless fingers-through brushed quiff with textured crown and tapered temple transition.",
     is_active: true,
     image_url: "/hairstyles/messy_quiff.png",
@@ -220,7 +224,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000008",
     name: "Textured French Crop",
     duration_minutes: 30,
-    price: "34.00",
+    price: "140.00",
     description: "Blunt horizontal micro-fringe with heavy point-cutting and high skin fade contrast.",
     is_active: true,
     image_url: "/hairstyles/textured_crop.jpg",
@@ -231,7 +235,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000009",
     name: "Modern Curly Mullet",
     duration_minutes: 45,
-    price: "44.00",
+    price: "190.00",
     description: "Temple taper fade with defined cascading curls and dramatic length through the nape.",
     is_active: true,
     image_url: "/hairstyles/curly_mullet.jpg",
@@ -242,7 +246,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000010",
     name: "Trendy Wolf Cut",
     duration_minutes: 50,
-    price: "46.00",
+    price: "200.00",
     description: "Voluminous shaggy layers with shattered fringe and face-contouring textured silhouette.",
     is_active: true,
     image_url: "/hairstyles/wolf.jpg",
@@ -253,7 +257,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000011",
     name: "Precision Buzz & Lineup",
     duration_minutes: 20,
-    price: "24.00",
+    price: "100.00",
     description: "Clean uniform clipper buzz cut finished with surgical straight-razor edge and beard blend.",
     is_active: true,
     image_url: "/hairstyles/buzz.png",
@@ -264,7 +268,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000012",
     name: "Shaggy Layered Waves",
     duration_minutes: 40,
-    price: "38.00",
+    price: "170.00",
     description: "Casual relaxed scissor layers designed for wavy texture, effortless flow and feathering.",
     is_active: true,
     image_url: "/hairstyles/shaggy.png",
@@ -275,7 +279,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000013",
     name: "Low Fade High Top",
     duration_minutes: 35,
-    price: "36.00",
+    price: "160.00",
     description: "Sculpted high volume on top paired with a clean graduated low fade along sides.",
     is_active: true,
     image_url: "/hairstyles/lowFade_highTop.jpg",
@@ -286,7 +290,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000014",
     name: "Classic Mullet Flow",
     duration_minutes: 40,
-    price: "40.00",
+    price: "170.00",
     description: "Classic straight-hair mullet with feathered sideburns and full length back flow.",
     is_active: true,
     image_url: "/hairstyles/mullet.jpg",
@@ -297,7 +301,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000015",
     name: "Volume Brush-Up Quiff",
     duration_minutes: 35,
-    price: "38.00",
+    price: "160.00",
     description: "Dense vertical lift with blow-dried front volume and tapered side profile.",
     is_active: true,
     image_url: "/hairstyles/quiff.png",
@@ -308,7 +312,7 @@ export const mockServices: Service[] = [
     id: "00000000-0000-4000-8000-000000000016",
     name: "Taper Fade with Messy Top",
     duration_minutes: 35,
-    price: "34.00",
+    price: "140.00",
     description: "Messy point-cut crown styling seamlessly blending into a tight temple and nape taper.",
     is_active: true,
     image_url: "/hairstyles/taperFade_messy.jpg",
@@ -700,6 +704,79 @@ export function playNotificationChime() {
   }
 }
 
+const NOTIF_PROMPTED_KEY = "barber_notif_prompted_v1";
+const NOTIF_PREF_KEY = "barber_notif_pref_v1";
+
+export async function requestBrowserNotificationPermission(): Promise<NotificationPermission | "unsupported"> {
+  if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
+  if (Notification.permission === "granted" || Notification.permission === "denied") {
+    window.localStorage.setItem(NOTIF_PREF_KEY, Notification.permission);
+    return Notification.permission;
+  }
+  const result = await Notification.requestPermission();
+  window.localStorage.setItem(NOTIF_PROMPTED_KEY, "true");
+  window.localStorage.setItem(NOTIF_PREF_KEY, result);
+  return result;
+}
+
+export async function ensureNotificationPermissionOnce(): Promise<void> {
+  if (typeof window === "undefined" || !("Notification" in window)) return;
+  if (Notification.permission === "granted" || Notification.permission === "denied") {
+    window.localStorage.setItem(NOTIF_PREF_KEY, Notification.permission);
+    window.localStorage.setItem(NOTIF_PROMPTED_KEY, "true");
+    return;
+  }
+  if (window.localStorage.getItem(NOTIF_PROMPTED_KEY) === "true") return;
+  try {
+    const result = await Notification.requestPermission();
+    window.localStorage.setItem(NOTIF_PROMPTED_KEY, "true");
+    window.localStorage.setItem(NOTIF_PREF_KEY, result);
+  } catch {
+    /* ignore if browser requires user gesture; will retry on first click */
+  }
+}
+
+export function sendBrowserNotification(title: string, body: string, tag?: string) {
+  if (typeof window === "undefined" || !("Notification" in window)) return;
+  if (Notification.permission !== "granted") return;
+  try {
+    new Notification(title, {
+      body,
+      icon: "/icon.svg",
+      tag,
+    });
+  } catch {
+    /* ignore if blocked by browser context */
+  }
+}
+
+const REMINDED_APPTS_KEY = "barber_reminded_appts_v1";
+
+export function hasBeenReminded(key: string): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    const raw = window.sessionStorage.getItem(REMINDED_APPTS_KEY);
+    const list = raw ? (JSON.parse(raw) as string[]) : [];
+    return list.includes(key);
+  } catch {
+    return false;
+  }
+}
+
+export function markAsReminded(key: string) {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.sessionStorage.getItem(REMINDED_APPTS_KEY);
+    const list = raw ? (JSON.parse(raw) as string[]) : [];
+    if (!list.includes(key)) {
+      list.push(key);
+      window.sessionStorage.setItem(REMINDED_APPTS_KEY, JSON.stringify(list));
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export function loadStore(): Appointment[] {
   if (typeof window === "undefined") return [...initialMockAppointments];
   try {
@@ -773,8 +850,24 @@ export function logoutUser() {
 /* ─── Persistent Customer Booking & Phone Memory (survives refresh) ─── */
 
 const LAST_BOOKING_ID_KEY = "barber_last_booking_id_v1";
+const CUSTOMER_BOOKING_IDS_KEY = "barber_customer_booking_ids_v1";
 const CUSTOMER_PHONE_KEY = "barber_customer_phone_v1";
 const CUSTOMER_MODE_KEY = "barber_customer_mode_v1";
+
+export function getDeviceBookingIds(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(CUSTOMER_BOOKING_IDS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as string[]) : [];
+    const lastId = window.localStorage.getItem(LAST_BOOKING_ID_KEY);
+    if (lastId && !parsed.includes(lastId)) {
+      parsed.unshift(lastId);
+    }
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 export function isCustomerMode(): boolean {
   if (typeof window === "undefined") return false;
@@ -796,6 +889,11 @@ export function saveCustomerSession(appointmentId: string, phoneNumber: string) 
   window.localStorage.setItem(LAST_BOOKING_ID_KEY, appointmentId);
   window.localStorage.setItem(CUSTOMER_PHONE_KEY, phoneNumber);
   window.localStorage.setItem(CUSTOMER_MODE_KEY, "true");
+  const ids = getDeviceBookingIds();
+  if (!ids.includes(appointmentId)) {
+    ids.unshift(appointmentId);
+    window.localStorage.setItem(CUSTOMER_BOOKING_IDS_KEY, JSON.stringify(ids.slice(0, 50)));
+  }
   window.dispatchEvent(new CustomEvent("barber_customer_mode_updated"));
 }
 
@@ -1000,23 +1098,13 @@ export function calculateAvailableSlots(
   const currentISTTotalMinutes = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
 
   const slots: AvailabilitySlot[] = [];
-  let currentMin = shopStartMin;
-
   const lunchStart = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.start_time) : -1;
   const lunchEnd = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.end_time) : -1;
 
-  while (currentMin + duration <= shopEndMin) {
-    const slotStart = currentMin;
-    const slotEnd = currentMin + duration;
-
-    // Lunch break check
-    const overlapsLunch = settings.lunch_break?.enabled && slotStart < lunchEnd && slotEnd > lunchStart;
-
-    // Past time check if selected date is Today in IST
-    const isPastToday = date === todayStr && slotStart <= currentISTTotalMinutes;
-
-    // Check collision with appointments
-    let isBooked = false;
+  const isSlotFree = (slotStart: number, slotEnd: number) => {
+    if (slotStart < shopStartMin || slotEnd > shopEndMin) return false;
+    if (settings.lunch_break?.enabled && slotStart < lunchEnd && slotEnd > lunchStart) return false;
+    if (date === todayStr && slotStart <= currentISTTotalMinutes) return false;
     for (const appt of blockingAppointments) {
       const aStart = new Date(appt.start_time);
       const aEnd = new Date(appt.end_time);
@@ -1024,25 +1112,41 @@ export function calculateAvailableSlots(
       const apptISTEnd = new Date(aEnd.getTime() + istOffsetMs);
       const aStartMin = apptISTStart.getUTCHours() * 60 + apptISTStart.getUTCMinutes();
       const aEndMin = apptISTEnd.getUTCHours() * 60 + apptISTEnd.getUTCMinutes();
-
-      if (slotStart < aEndMin && slotEnd > aStartMin) {
-        isBooked = true;
-        break;
-      }
+      if (slotStart < aEndMin && slotEnd > aStartMin) return false;
     }
+    return true;
+  };
 
-    if (!overlapsLunch && !isPastToday && !isBooked) {
-      const startH = Math.floor(slotStart / 60).toString().padStart(2, "0");
-      const startM = (slotStart % 60).toString().padStart(2, "0");
-      const endH = Math.floor(slotEnd / 60).toString().padStart(2, "0");
-      const endM = (slotEnd % 60).toString().padStart(2, "0");
+  const pushSlot = (slotStart: number, slotEnd: number) => {
+    const startH = Math.floor(slotStart / 60).toString().padStart(2, "0");
+    const startM = (slotStart % 60).toString().padStart(2, "0");
+    const endH = Math.floor(slotEnd / 60).toString().padStart(2, "0");
+    const endM = (slotEnd % 60).toString().padStart(2, "0");
+    slots.push({
+      start_time: `${date}T${startH}:${startM}:00+05:30`,
+      end_time: `${date}T${endH}:${endM}:00+05:30`,
+    });
+  };
 
-      slots.push({
-        start_time: `${date}T${startH}:${startM}:00+05:30`,
-        end_time: `${date}T${endH}:${endM}:00+05:30`,
-      });
+  const seenStarts = new Set<number>();
+  if (date === todayStr) {
+    const rem = currentISTTotalMinutes % 5;
+    const immediateStart = currentISTTotalMinutes + (rem !== 0 ? 5 - rem : 5);
+    const immediateEnd = immediateStart + duration;
+    if (isSlotFree(immediateStart, immediateEnd)) {
+      pushSlot(immediateStart, immediateEnd);
+      seenStarts.add(immediateStart);
     }
+  }
 
+  let currentMin = shopStartMin;
+  while (currentMin + duration <= shopEndMin) {
+    const slotStart = currentMin;
+    const slotEnd = currentMin + duration;
+    if (!seenStarts.has(slotStart) && isSlotFree(slotStart, slotEnd)) {
+      pushSlot(slotStart, slotEnd);
+      seenStarts.add(slotStart);
+    }
     currentMin += slotInterval;
   }
 
@@ -1087,8 +1191,9 @@ export function calculateStaffTimelineFromAppointments(
   date: string,
   appointments: Appointment[],
   durationMinutes = 30,
+  customSettings?: ShopSettings,
 ): StaffTimeline {
-  const settings = loadSettings();
+  const settings = customSettings ?? loadSettings();
   const now = new Date();
   const todayStr = getISTDateString(now);
 
@@ -1259,14 +1364,32 @@ export const api = {
     );
   },
 
-  settings: async (): Promise<ShopSettings> => {
-    return loadSettings();
-  },
+  settings: (): Promise<ShopSettings> =>
+    withFallback(
+      async () => {
+        const remote = await fetchJson<ShopSettings>("/settings");
+        saveSettings(remote);
+        return remote;
+      },
+      () => loadSettings(),
+    ),
 
-  updateSettings: (settings: ShopSettings): ShopSettings => {
-    saveSettings(settings);
-    return settings;
-  },
+  updateSettings: (settings: ShopSettings): Promise<ShopSettings> =>
+    withAuthFallback(
+      async () => {
+        const updated = await fetchJson<ShopSettings>("/admin/settings", {
+          method: "PUT",
+          headers: authHeaders(),
+          body: JSON.stringify(settings),
+        });
+        saveSettings(updated);
+        return updated;
+      },
+      () => {
+        saveSettings(settings);
+        return settings;
+      },
+    ),
 
   services: async (): Promise<Service[]> => {
     try {
@@ -1292,31 +1415,81 @@ export const api = {
     }
   },
 
-  createService: (service: Omit<Service, "id">): Service => {
-    const services = loadCustomServices();
-    const newService: Service = {
-      ...service,
-      id: crypto.randomUUID(),
-    };
-    services.push(newService);
-    saveCustomServices(services);
-    return newService;
-  },
+  createService: (service: Omit<Service, "id">): Promise<Service> =>
+    withAuthFallback(
+      () =>
+        fetchJson<Service>("/admin/services", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            name: service.name.trim(),
+            duration_minutes: Number(service.duration_minutes),
+            price: Number(service.price || 0).toFixed(2),
+            description: service.description || "",
+            image_url: service.image_url || null,
+            category: service.category || null,
+            is_active: service.is_active ?? true,
+          }),
+        }),
+      () => {
+        const services = loadCustomServices();
+        const newService: Service = {
+          ...service,
+          id: crypto.randomUUID(),
+        };
+        services.push(newService);
+        saveCustomServices(services);
+        return newService;
+      },
+    ),
 
-  updateService: (id: string, updates: Partial<Service>): Service => {
-    const services = loadCustomServices();
-    const index = services.findIndex((s) => s.id === id);
-    if (index === -1) throw new Error("Service not found");
-    services[index] = { ...services[index], ...updates };
-    saveCustomServices(services);
-    return services[index];
-  },
+  updateService: (id: string, updates: Partial<Service>): Promise<Service> =>
+    withAuthFallback(
+      () =>
+        fetchJson<Service>(`/admin/services/${id}`, {
+          method: "PATCH",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            ...(updates.name !== undefined ? { name: updates.name.trim() } : {}),
+            ...(updates.duration_minutes !== undefined
+              ? { duration_minutes: Number(updates.duration_minutes) }
+              : {}),
+            ...(updates.price !== undefined
+              ? { price: Number(updates.price || 0).toFixed(2) }
+              : {}),
+            ...(updates.description !== undefined ? { description: updates.description } : {}),
+            ...(updates.image_url !== undefined ? { image_url: updates.image_url || null } : {}),
+            ...(updates.category !== undefined ? { category: updates.category || null } : {}),
+            ...(updates.is_active !== undefined ? { is_active: updates.is_active } : {}),
+          }),
+        }),
+      () => {
+        const services = loadCustomServices();
+        const index = services.findIndex((s) => s.id === id);
+        if (index === -1) throw new Error("Service not found");
+        services[index] = { ...services[index], ...updates };
+        saveCustomServices(services);
+        return services[index];
+      },
+    ),
 
-  deleteService: (id: string): void => {
-    const services = loadCustomServices();
-    const filtered = services.filter((s) => s.id !== id);
-    saveCustomServices(filtered);
-  },
+  deleteService: (id: string): Promise<void> =>
+    withAuthFallback(
+      async () => {
+        const response = await fetch(`${API_URL}/admin/services/${id}`, {
+          method: "DELETE",
+          headers: { ...authHeaders() },
+        });
+        if (!response.ok) {
+          throw new HttpError(response.status, await response.text());
+        }
+      },
+      () => {
+        const services = loadCustomServices();
+        const filtered = services.filter((s) => s.id !== id);
+        saveCustomServices(filtered);
+      },
+    ),
 
   staff: async (): Promise<Staff[]> => {
     try {
@@ -1332,22 +1505,45 @@ export const api = {
     }
   },
 
-  createStaff: (staffData: { name: string; phone_number: string; bio: string; specialties: string[] }): Staff => {
-    const staffList = loadCustomStaff();
-    const newStaff: Staff = {
-      id: crypto.randomUUID(),
-      user: {
-        id: crypto.randomUUID(),
-        name: staffData.name,
-        phone_number: staffData.phone_number,
-        role: "STAFF",
+  createStaff: (staffData: {
+    name: string;
+    phone_number: string;
+    bio?: string;
+    photo_url?: string | null;
+    specialties?: string[];
+  }): Promise<Staff> => {
+    const normalizedPhone = normalizeIndianMobileNumber(staffData.phone_number);
+    return withAuthFallback(
+      () =>
+        fetchJson<Staff>("/admin/staff", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            name: staffData.name.trim(),
+            phone_number: normalizedPhone,
+            bio: staffData.bio?.trim() || null,
+            photo_url: staffData.photo_url || null,
+          }),
+        }),
+      () => {
+        const staffList = loadCustomStaff();
+        const newStaff: Staff = {
+          id: crypto.randomUUID(),
+          user: {
+            id: crypto.randomUUID(),
+            name: staffData.name.trim(),
+            phone_number: normalizedPhone,
+            role: "STAFF",
+          },
+          bio: staffData.bio?.trim() || null,
+          photo_url: staffData.photo_url || null,
+          specialties: staffData.specialties ?? [],
+        };
+        staffList.push(newStaff);
+        saveCustomStaff(staffList);
+        return newStaff;
       },
-      bio: staffData.bio,
-      specialties: staffData.specialties,
-    };
-    staffList.push(newStaff);
-    saveCustomStaff(staffList);
-    return newStaff;
+    );
   },
 
   updateStaff: (id: string, updates: { name?: string; phone_number?: string; bio?: string; specialties?: string[] }): Staff => {
@@ -1369,11 +1565,72 @@ export const api = {
     return staffList[index];
   },
 
-  deleteStaff: (id: string): void => {
-    const staffList = loadCustomStaff();
-    const filtered = staffList.filter((s) => s.id !== id);
-    saveCustomStaff(filtered);
-  },
+  deleteStaff: (id: string): Promise<void> =>
+    withAuthFallback(
+      async () => {
+        const response = await fetch(`${API_URL}/admin/staff/${id}`, {
+          method: "DELETE",
+          headers: {
+            ...authHeaders(),
+          },
+        });
+        if (!response.ok) {
+          throw new HttpError(response.status, await response.text());
+        }
+      },
+      () => {
+        const staffList = loadCustomStaff();
+        const filtered = staffList.filter((s) => s.id !== id);
+        saveCustomStaff(filtered);
+      },
+    ),
+
+  checkInStaff: (staffId?: string): Promise<Staff> =>
+    withAuthFallback(
+      () => {
+        const query = staffId ? `?staff_id=${encodeURIComponent(staffId)}` : "";
+        return fetchJson<Staff>(`/admin/staff/check-in${query}`, {
+          method: "POST",
+          headers: authHeaders(),
+        });
+      },
+      () => {
+        const staffList = loadCustomStaff();
+        const idx = staffId ? staffList.findIndex((s) => s.id === staffId) : 0;
+        if (idx === -1) throw new Error("Barber not found");
+        staffList[idx] = {
+          ...staffList[idx],
+          checked_in_today: true,
+          checked_out_today: false,
+          is_available_today: true,
+        };
+        saveCustomStaff(staffList);
+        return staffList[idx];
+      },
+    ),
+
+  checkOutStaff: (staffId?: string): Promise<Staff> =>
+    withAuthFallback(
+      () => {
+        const query = staffId ? `?staff_id=${encodeURIComponent(staffId)}` : "";
+        return fetchJson<Staff>(`/admin/staff/check-out${query}`, {
+          method: "POST",
+          headers: authHeaders(),
+        });
+      },
+      () => {
+        const staffList = loadCustomStaff();
+        const idx = staffId ? staffList.findIndex((s) => s.id === staffId) : 0;
+        if (idx === -1) throw new Error("Barber not found");
+        staffList[idx] = {
+          ...staffList[idx],
+          checked_out_today: true,
+          is_available_today: false,
+        };
+        saveCustomStaff(staffList);
+        return staffList[idx];
+      },
+    ),
 
   availability: (staffId: string, serviceId: string, date: string): Promise<AvailabilitySlot[]> => {
     const query = new URLSearchParams({ staff_id: staffId, date });
@@ -1452,8 +1709,8 @@ export const api = {
           throw new Error("This slot is already booked or completed. Please choose another time.");
         }
 
-        // Check if in past
-        if (startDate.getTime() < Date.now()) {
+        // Check if in past (5-minute grace window)
+        if (startDate.getTime() < Date.now() - 5 * 60000) {
           throw new Error("Cannot book an appointment in the past.");
         }
 
@@ -1482,21 +1739,29 @@ export const api = {
       },
     ),
 
-  customerAppointments: (phoneNumber: string): Promise<Appointment[]> =>
-    withFallback(
+  customerAppointments: (phoneNumber: string): Promise<Appointment[]> => {
+    const deviceIds = getDeviceBookingIds();
+    if (deviceIds.length === 0) return Promise.resolve([]);
+    return withFallback(
       () =>
-        fetchJson<Appointment[]>(
-          `/appointments/by-phone?phone_number=${encodeURIComponent(normalizeIndianMobileNumber(phoneNumber))}`,
-        ),
+        fetchJson<Appointment>("/appointments/device-lookup", {
+          method: "POST",
+          body: JSON.stringify({
+            appointment_ids: deviceIds,
+            phone_number: normalizeIndianMobileNumber(phoneNumber),
+          }),
+        }) as unknown as Promise<Appointment[]>,
       () => {
         const store = loadStore();
         return store.filter(
           (a) =>
+            deviceIds.includes(a.id) &&
             a.customer.phone_number.replace(/\D/g, "") ===
-            phoneNumber.replace(/\D/g, ""),
+              phoneNumber.replace(/\D/g, ""),
         );
       },
-    ),
+    );
+  },
 
   cancelCustomerAppointment: (id: string, phoneNumber: string): Promise<Appointment> =>
     withFallback(
@@ -1603,9 +1868,11 @@ export const api = {
 };
 
 export function formatMoney(value: string) {
-  return new Intl.NumberFormat("en-US", {
+  return new Intl.NumberFormat("en-IN", {
     style: "currency",
-    currency: "USD",
+    currency: "INR",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(Number(value));
 }
 

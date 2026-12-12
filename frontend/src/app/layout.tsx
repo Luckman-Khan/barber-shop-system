@@ -17,6 +17,16 @@ export const metadata: Metadata = {
   title: "Blade & Chair — Premium Barber Booking",
   description:
     "Book your perfect cut with our expert barbers. Seamless scheduling, instant confirmations.",
+  manifest: "/manifest.json",
+  icons: {
+    icon: "/icon.svg",
+    apple: "/icon.svg",
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "BarberShop",
+  },
 };
 
 import { AppHeader } from "@/components/app-header";

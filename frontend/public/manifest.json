@@ -1,0 +1,19 @@
+{
+  "name": "Blade & Chair — Barber Shop",
+  "short_name": "BarberShop",
+  "description": "Book haircuts and manage barber chair schedules in real time.",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d1117",
+  "theme_color": "#FF5722",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
