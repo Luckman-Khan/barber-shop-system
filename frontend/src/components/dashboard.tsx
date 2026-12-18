@@ -350,13 +350,6 @@ export function Dashboard() {
     mutation.mutate({ id: appointment.id, status });
   };
 
-  const settingsQuery = useQuery({
-    queryKey: ["settings"],
-    queryFn: api.settings,
-    initialData: defaultShopSettings,
-  });
-  const shopSettings = settingsQuery.data ?? defaultShopSettings;
-
   // Staff Timelines Calculation from live schedule appointments + dynamic shop settings
   const staffTimelines = useMemo(() => {
     const slotStep = shopSettings.slot_duration_minutes || 30;
