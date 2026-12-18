@@ -32,9 +32,9 @@ SERVICES = [
 
 
 STAFF = [
-    ("Ari Stone", "+919800001001", "Sharp fades, calm chair, detail-obsessed finish."),
-    ("Maya Brooks", "+919800001002", "Textured cuts, beards, and easy conversation."),
-    ("Leo Carter", "+919800001003", "Classic barbering with fast, clean execution."),
+    ("Aarav", "+919800001001", "Sharp fades, calm chair, detail-obsessed finish."),
+    ("Rehan", "+919800001002", "Textured cuts, beards, and easy conversation."),
+    ("Kabir", "+919800001003", "Classic barbering with fast, clean execution."),
 ]
 
 

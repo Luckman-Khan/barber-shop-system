@@ -21,7 +21,6 @@ import {
   Maximize2,
   X,
   Tag,
-  Zap,
   Shield,
   MessageSquare,
 } from "lucide-react";
@@ -64,13 +63,6 @@ const steps = [
   { label: "Confirm", icon: Check },
 ];
 
-const mockTestPersonas = [
-  { name: "Noah Perez", phone: "+919876543210", notes: "Regular client, taper fade" },
-  { name: "Alex Rivera", phone: "+919876543211", notes: "Keep length on crown, clean edge" },
-  { name: "Jordan Smith", phone: "+919876543212", notes: "Textured crop with low drop fade" },
-  { name: "Marcus Ray", phone: "+919876543213", notes: "Korean layered flow with curtain drape" },
-];
-
 function normalizeIndianMobileNumber(value: string): string | null {
   const compact = value.replace(/[\s()-]/g, "");
   const nationalNumber = compact.startsWith("+91")
@@ -105,8 +97,8 @@ export function CustomerBooking() {
   const [previewHairstyle, setPreviewHairstyle] = useState<Service | null>(null);
 
   const [customer, setCustomer] = useState({
-    name: "Noah Perez",
-    phone: "+919876543210",
+    name: "",
+    phone: "",
     notes: "",
   });
   const [appointment, setAppointment] = useState<Appointment | null>(null);
@@ -333,14 +325,6 @@ export function CustomerBooking() {
       notes: isConsultation
         ? (customer.notes.trim() ? `[Consultation] ${customer.notes.trim()}` : "Consultation — service to be discussed at the shop")
         : (customer.notes.trim() || undefined),
-    });
-  };
-
-  const handleTestAutofill = (persona: typeof mockTestPersonas[0]) => {
-    setCustomer({
-      name: persona.name,
-      phone: persona.phone,
-      notes: persona.notes,
     });
   };
 
@@ -901,29 +885,6 @@ export function CustomerBooking() {
               </CardContent>
             </Card>
 
-            {/* Quick 1-Click Testing Autofill Presets */}
-            <div className="p-4 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-                  <Zap className="h-3.5 w-3.5 text-orange-400" />
-                  Quick Fill Test Personas:
-                </span>
-                <span className="text-[10px] text-zinc-500">1-click to populate details</span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {mockTestPersonas.map((persona) => (
-                  <button
-                    key={persona.name}
-                    type="button"
-                    onClick={() => handleTestAutofill(persona)}
-                    className="px-2.5 py-1 text-xs rounded-lg bg-zinc-800 hover:bg-orange-500/20 hover:border-orange-500/40 text-zinc-200 border border-zinc-700 transition-colors"
-                  >
-                    {persona.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {/* Input Details */}
             <div className="space-y-4 bg-zinc-900/50 p-5 rounded-2xl border border-zinc-800">
               <div>
@@ -932,7 +893,7 @@ export function CustomerBooking() {
                   type="text"
                   value={customer.name}
                   onChange={(e) => setCustomer({ ...customer, name: e.target.value })}
-                  placeholder="e.g. Noah Perez"
+                  placeholder="Enter your full name"
                   className="bg-zinc-950 border-zinc-800 text-zinc-100"
                   required
                 />

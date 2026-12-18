@@ -358,7 +358,7 @@ export const mockStaff: Staff[] = [
     id: "10000000-0000-4000-8000-000000000001",
     user: {
       id: "20000000-0000-4000-8000-000000000001",
-      name: "Ari Stone",
+      name: "Aarav",
       phone_number: "+919800001001",
       role: "STAFF",
     },
@@ -369,7 +369,7 @@ export const mockStaff: Staff[] = [
     id: "10000000-0000-4000-8000-000000000002",
     user: {
       id: "20000000-0000-4000-8000-000000000002",
-      name: "Maya Brooks",
+      name: "Rehan",
       phone_number: "+919800001002",
       role: "STAFF",
     },
@@ -380,7 +380,7 @@ export const mockStaff: Staff[] = [
     id: "10000000-0000-4000-8000-000000000003",
     user: {
       id: "20000000-0000-4000-8000-000000000003",
-      name: "Leo Carter",
+      name: "Kabir",
       phone_number: "+919800001003",
       role: "STAFF",
     },
@@ -393,7 +393,7 @@ export const mockStaff: Staff[] = [
 export const demoAccounts: AuthUser[] = [
   {
     id: "00000000-0000-0000-0000-000000000000",
-    name: "Marcus Vance",
+    name: "Vikram",
     phone_number: "+919800000000",
     role: "ADMIN",
     bio: "Shop Owner & Master Barber",
@@ -424,13 +424,13 @@ export const demoAccounts: AuthUser[] = [
   },
   {
     id: "40000000-0000-4000-8000-000000000001",
-    name: "Noah Perez",
+    name: "Rohan",
     phone_number: "+919876543210",
     role: "CUSTOMER",
   },
   {
     id: "40000000-0000-4000-8000-000000000002",
-    name: "Sam Lee",
+    name: "Arjun",
     phone_number: "+919811112222",
     role: "CUSTOMER",
   },
@@ -507,8 +507,8 @@ export const initialMockAppointments: Appointment[] = [
     id: "30000000-0000-4000-8000-000000000001",
     customer: {
       id: "40000000-0000-4000-8000-000000000001",
-      name: "Noah Perez",
-      phone_number: "+15550101010",
+      name: "Rohan",
+      phone_number: "+919876543210",
       role: "CUSTOMER",
     },
     staff_id: mockStaff[0].id,
@@ -524,8 +524,8 @@ export const initialMockAppointments: Appointment[] = [
     id: "30000000-0000-4000-8000-000000000002",
     customer: {
       id: "40000000-0000-4000-8000-000000000002",
-      name: "Sam Lee",
-      phone_number: "+15550101111",
+      name: "Arjun",
+      phone_number: "+919811112222",
       role: "CUSTOMER",
     },
     staff_id: mockStaff[0].id,
@@ -541,8 +541,8 @@ export const initialMockAppointments: Appointment[] = [
     id: "30000000-0000-4000-8000-000000000003",
     customer: {
       id: "40000000-0000-4000-8000-000000000003",
-      name: "Imani Cole",
-      phone_number: "+15550101212",
+      name: "Ishaan",
+      phone_number: "+919833334444",
       role: "CUSTOMER",
     },
     staff_id: mockStaff[1].id,
