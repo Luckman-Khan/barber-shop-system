@@ -23,6 +23,7 @@ import {
   Tag,
   Shield,
   MessageSquare,
+  Lock,
 } from "lucide-react";
 
 import {
@@ -30,6 +31,7 @@ import {
   calculateAvailableSlots,
   clearLastBookingId,
   CONSULTATION_SERVICE,
+  defaultShopSettings,
   enableCustomerMode,
   formatMoney,
   formatTime,
@@ -226,6 +228,15 @@ export function CustomerBooking() {
     queryFn: api.staff,
     initialData: mockStaff,
   });
+
+  const settingsQuery = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.settings,
+    initialData: defaultShopSettings,
+    refetchInterval: 30_000,
+  });
+  const shopSettings = settingsQuery.data ?? defaultShopSettings;
+  const isShopOpen = Boolean(shopSettings.is_shop_open);
 
   const activeServicesList = useMemo(() => {
     if (services.data && services.data.length > 0) return services.data;
@@ -429,6 +440,29 @@ export function CustomerBooking() {
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {step < 4 && !isShopOpen && (
+          <div className="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/40 text-amber-200 text-sm flex items-center gap-3">
+            <Lock className="h-5 w-5 text-amber-400 shrink-0" />
+            <div>
+              <p className="font-bold text-amber-100">Shop is Currently Closed</p>
+              <p className="text-xs text-amber-200/80 mt-0.5">
+                You can browse hairstyles below, and bookings will open as soon as the owner opens the shop.
+              </p>
+            </div>
+          </div>
+        )}
+        {step < 4 && isShopOpen && shopSettings.effective_close_at && (
+          <div className="mb-6 px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2 font-medium">
+              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              Shop is Open Now
+            </span>
+            <span className="font-mono text-emerald-300">
+              Bookings open until {formatTime(shopSettings.effective_close_at)}
+            </span>
           </div>
         )}
 
@@ -663,7 +697,7 @@ export function CustomerBooking() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               {activeStaffList.map((item) => {
                 const isSelected = staff?.id === item.id;
-                const isAvailable = item.is_available_today !== false;
+                const isAvailable = isShopOpen && item.is_available_today !== false;
                 return (
                   <button
                     key={item.id}
@@ -718,7 +752,11 @@ export function CustomerBooking() {
                         </>
                       ) : (
                         <span className="text-zinc-500 font-medium">
-                          {item.checked_out_today ? "Checked out for today" : "Offline — Not checked in"}
+                          {!isShopOpen
+                            ? "Shop is currently closed"
+                            : item.checked_out_today
+                              ? "Checked out for today"
+                              : "Offline — Not checked in"}
                         </span>
                       )}
                     </div>

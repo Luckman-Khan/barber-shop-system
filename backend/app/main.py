@@ -1,8 +1,26 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from app.api.routes import router
 from app.core.config import get_settings
+from app.db.session import engine
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "ALTER TABLE IF EXISTS shop_settings "
+                "ADD COLUMN IF NOT EXISTS shop_opened_at TIMESTAMPTZ, "
+                "ADD COLUMN IF NOT EXISTS shop_closed_at TIMESTAMPTZ, "
+                "ADD COLUMN IF NOT EXISTS planned_close_at TIMESTAMPTZ"
+            )
+        )
+    yield
 
 
 settings = get_settings()
@@ -12,7 +30,7 @@ allowed_origins = [
     if origin.strip()
 ]
 
-app = FastAPI(title=settings.app_name)
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,

@@ -222,3 +222,15 @@ class ShopSettingsSchema(BaseModel):
     closed_days: list[int] = Field(default_factory=lambda: [0])
     lunch_break: LunchBreakSchema = Field(default_factory=LunchBreakSchema)
     slot_duration_minutes: int = Field(default=30, ge=5, le=120)
+    is_shop_open: bool = False
+    shop_opened_at: datetime | None = None
+    effective_close_at: datetime | None = None
+    planned_close_at: datetime | None = None
+
+
+class ShopOpenRequest(BaseModel):
+    planned_close_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+
+
+class ShopCloseTimeRequest(BaseModel):
+    planned_close_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")

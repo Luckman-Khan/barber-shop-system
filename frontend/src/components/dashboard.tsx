@@ -115,6 +115,10 @@ export function Dashboard() {
   const [qrBookingUrl, setQrBookingUrl] = useState("");
   const [qrCopied, setQrCopied] = useState(false);
   const [checkTogglePending, setCheckTogglePending] = useState(false);
+  const [checkToggleError, setCheckToggleError] = useState<string | null>(null);
+  const [shopActionPending, setShopActionPending] = useState(false);
+  const [shopActionError, setShopActionError] = useState<string | null>(null);
+  const [plannedCloseInput, setPlannedCloseInput] = useState("");
 
   const closeCamera = () => {
     if (streamRef.current) {
@@ -240,6 +244,15 @@ export function Dashboard() {
     refetchInterval: 30_000,
   });
   const activeStaffList = staffQuery.data ?? mockStaff;
+
+  const settingsQuery = useQuery({
+    queryKey: ["settings"],
+    queryFn: api.settings,
+    initialData: defaultShopSettings,
+    refetchInterval: 30_000,
+  });
+  const shopSettings = settingsQuery.data ?? defaultShopSettings;
+  const isShopOpen = Boolean(shopSettings.is_shop_open);
 
   const currentStaffProfile = useMemo(() => {
     if (currentUser?.role !== "STAFF") return null;
@@ -596,24 +609,31 @@ export function Dashboard() {
                   ) : (
                     <Button
                       size="sm"
-                      disabled={checkTogglePending}
+                      disabled={checkTogglePending || !isShopOpen}
                       onClick={async () => {
                         setCheckTogglePending(true);
+                        setCheckToggleError(null);
                         try {
                           await api.checkInStaff(currentStaffProfile?.id);
                           await queryClient.invalidateQueries({ queryKey: ["staff"] });
+                        } catch (err) {
+                          setCheckToggleError(
+                            err instanceof Error ? err.message : "Could not check in.",
+                          );
                         } finally {
                           setCheckTogglePending(false);
                         }
                       }}
-                      className="h-9 text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-bold gap-1.5 shadow-md shadow-emerald-500/20"
+                      className="h-9 text-xs bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold gap-1.5 shadow-md shadow-emerald-500/20"
                     >
                       <LogIn className="h-3.5 w-3.5" />
-                      {checkTogglePending
-                        ? "Checking In..."
-                        : currentStaffProfile?.checked_out_today
-                          ? "Re-open Chair (Check In)"
-                          : "Check In for Today"}
+                      {!isShopOpen
+                        ? "Shop Closed"
+                        : checkTogglePending
+                          ? "Checking In..."
+                          : currentStaffProfile?.checked_out_today
+                            ? "Re-open Chair (Check In)"
+                            : "Check In for Today"}
                     </Button>
                   )}
                   <Button
@@ -677,8 +697,178 @@ export function Dashboard() {
 
       {/* ─── Main Content Container ─── */}
       <div className="mx-auto max-w-7xl px-4 sm:px-6 space-y-6">
-        {/* ─── Barber Offline / Checked Out Banner ─── */}
-        {!isOwner && currentStaffProfile && !currentStaffProfile.is_available_today && (
+        {/* ─── Owner: Dynamic Shop Open / Close Control Bar ─── */}
+        {isOwner && (
+          <div
+            className={`p-4 rounded-xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+              isShopOpen
+                ? "bg-emerald-950/20 border-emerald-500/40"
+                : "bg-zinc-900/90 border-amber-500/40"
+            }`}
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    isShopOpen ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
+                  }`}
+                />
+                <span className="text-sm font-bold text-white">
+                  {isShopOpen ? "Shop is Open" : "Shop is Currently Closed"}
+                </span>
+                {isShopOpen && shopSettings.effective_close_at && (
+                  <Badge
+                    variant="outline"
+                    className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[11px] font-mono"
+                  >
+                    Closes {formatTime(shopSettings.effective_close_at)}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-xs text-zinc-400">
+                {isShopOpen && shopSettings.shop_opened_at
+                  ? `Opened at ${formatTime(shopSettings.shop_opened_at)} · Dynamic 12-hour booking window${
+                      shopSettings.planned_close_at ? " (custom close time set)" : ""
+                    }.`
+                  : "Open the shop so barbers can check in and customers can book slots (12-hour dynamic window)."}
+              </p>
+              {shopActionError && (
+                <p className="text-xs text-rose-400 font-medium">{shopActionError}</p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <label className="text-[11px] text-zinc-400 whitespace-nowrap">
+                  Close at:
+                </label>
+                <Input
+                  type="time"
+                  value={plannedCloseInput}
+                  onChange={(e) => setPlannedCloseInput(e.target.value)}
+                  className="h-8 w-32 bg-zinc-950 border-zinc-700 text-xs text-zinc-100"
+                />
+              </div>
+
+              {isShopOpen ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={shopActionPending || !plannedCloseInput}
+                    onClick={async () => {
+                      setShopActionPending(true);
+                      setShopActionError(null);
+                      try {
+                        await api.setShopCloseTime(plannedCloseInput);
+                        await queryClient.invalidateQueries({ queryKey: ["settings"] });
+                        await queryClient.invalidateQueries({ queryKey: ["availability"] });
+                      } catch (err) {
+                        setShopActionError(
+                          err instanceof Error ? err.message : "Could not update close time.",
+                        );
+                      } finally {
+                        setShopActionPending(false);
+                      }
+                    }}
+                    className="h-8 text-xs border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200"
+                  >
+                    Set Close Time
+                  </Button>
+                  {shopSettings.planned_close_at && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={shopActionPending}
+                      onClick={async () => {
+                        setShopActionPending(true);
+                        setShopActionError(null);
+                        try {
+                          await api.setShopCloseTime(null);
+                          setPlannedCloseInput("");
+                          await queryClient.invalidateQueries({ queryKey: ["settings"] });
+                          await queryClient.invalidateQueries({ queryKey: ["availability"] });
+                        } catch (err) {
+                          setShopActionError(
+                            err instanceof Error ? err.message : "Could not reset close time.",
+                          );
+                        } finally {
+                          setShopActionPending(false);
+                        }
+                      }}
+                      className="h-8 text-xs text-zinc-400 hover:text-white"
+                    >
+                      Reset 12h
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    disabled={shopActionPending}
+                    onClick={async () => {
+                      setShopActionPending(true);
+                      setShopActionError(null);
+                      try {
+                        await api.closeShop();
+                        await queryClient.invalidateQueries({ queryKey: ["settings"] });
+                        await queryClient.invalidateQueries({ queryKey: ["availability"] });
+                      } catch (err) {
+                        setShopActionError(
+                          err instanceof Error ? err.message : "Could not close shop.",
+                        );
+                      } finally {
+                        setShopActionPending(false);
+                      }
+                    }}
+                    className="h-8 text-xs bg-rose-600 hover:bg-rose-500 text-white font-bold gap-1.5"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    Close Shop Now
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={shopActionPending}
+                  onClick={async () => {
+                    setShopActionPending(true);
+                    setShopActionError(null);
+                    try {
+                      await api.openShop(plannedCloseInput || null);
+                      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+                      await queryClient.invalidateQueries({ queryKey: ["availability"] });
+                    } catch (err) {
+                      setShopActionError(
+                        err instanceof Error ? err.message : "Could not open shop.",
+                      );
+                    } finally {
+                      setShopActionPending(false);
+                    }
+                  }}
+                  className="h-8 text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-bold gap-1.5 shadow-md shadow-emerald-500/20"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  {shopActionPending ? "Opening..." : "Open Shop"}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ─── Barber Offline / Shop Closed / Checked Out Banner ─── */}
+        {!isOwner && !isShopOpen && (
+          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs flex items-center gap-2">
+            <Lock className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>
+              The shop is currently closed. You will be able to check in once the owner opens the shop.
+            </span>
+          </div>
+        )}
+        {!isOwner && checkToggleError && (
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs">
+            {checkToggleError}
+          </div>
+        )}
+        {!isOwner && isShopOpen && currentStaffProfile && !currentStaffProfile.is_available_today && (
           <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/40 text-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <span>
               {currentStaffProfile.checked_out_today

@@ -74,6 +74,10 @@ export type ShopSettings = {
     end_time: string; // "13:30"
   };
   slot_duration_minutes: number;
+  is_shop_open?: boolean;
+  shop_opened_at?: string | null;
+  effective_close_at?: string | null;
+  planned_close_at?: string | null;
 };
 
 export const defaultShopSettings: ShopSettings = {
@@ -87,6 +91,10 @@ export const defaultShopSettings: ShopSettings = {
     end_time: "13:30",
   },
   slot_duration_minutes: 30,
+  is_shop_open: false,
+  shop_opened_at: null,
+  effective_close_at: null,
+  planned_close_at: null,
 };
 
 export type Appointment = {
@@ -1396,6 +1404,75 @@ export const api = {
       () => {
         saveSettings(settings);
         return settings;
+      },
+    ),
+
+  openShop: (plannedCloseTime?: string | null): Promise<ShopSettings> =>
+    withAuthFallback(
+      async () => {
+        const updated = await fetchJson<ShopSettings>("/admin/shop/open", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify(
+            plannedCloseTime ? { planned_close_time: plannedCloseTime } : {},
+          ),
+        });
+        saveSettings(updated);
+        return updated;
+      },
+      () => {
+        const current = loadSettings();
+        const now = new Date();
+        const effectiveClose = new Date(now.getTime() + 12 * 60 * 60 * 1000).toISOString();
+        const updated: ShopSettings = {
+          ...current,
+          is_shop_open: true,
+          shop_opened_at: now.toISOString(),
+          effective_close_at: effectiveClose,
+          planned_close_at: null,
+        };
+        saveSettings(updated);
+        return updated;
+      },
+    ),
+
+  closeShop: (): Promise<ShopSettings> =>
+    withAuthFallback(
+      async () => {
+        const updated = await fetchJson<ShopSettings>("/admin/shop/close", {
+          method: "POST",
+          headers: authHeaders(),
+        });
+        saveSettings(updated);
+        return updated;
+      },
+      () => {
+        const current = loadSettings();
+        const updated: ShopSettings = {
+          ...current,
+          is_shop_open: false,
+          effective_close_at: new Date().toISOString(),
+        };
+        saveSettings(updated);
+        return updated;
+      },
+    ),
+
+  setShopCloseTime: (plannedCloseTime: string | null): Promise<ShopSettings> =>
+    withAuthFallback(
+      async () => {
+        const updated = await fetchJson<ShopSettings>("/admin/shop/close-time", {
+          method: "PATCH",
+          headers: authHeaders(),
+          body: JSON.stringify({ planned_close_time: plannedCloseTime }),
+        });
+        saveSettings(updated);
+        return updated;
+      },
+      () => {
+        const current = loadSettings();
+        saveSettings(current);
+        return current;
       },
     ),
 

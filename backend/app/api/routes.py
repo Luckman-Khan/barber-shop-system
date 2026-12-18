@@ -25,6 +25,8 @@ from app.schemas.api import (
     ServiceCreate,
     ServiceRead,
     ServiceUpdate,
+    ShopCloseTimeRequest,
+    ShopOpenRequest,
     ShopSettingsSchema,
     StaffCreate,
     StaffRead,
@@ -47,6 +49,8 @@ from app.services.availability import (
     get_or_create_special_service,
     get_service_or_404,
     get_staff_or_404,
+    parse_planned_close_hhmm,
+    resolve_shop_window,
 )
 from app.services.notifications import notification_service
 
@@ -54,10 +58,8 @@ from app.services.notifications import notification_service
 router = APIRouter()
 
 
-@router.get("/settings", response_model=ShopSettingsSchema)
-async def get_shop_settings(db: AsyncSession = Depends(get_db)) -> ShopSettingsSchema:
-    settings = await get_or_create_shop_settings(db)
-    await db.commit()
+def _serialize_shop_settings(settings: ShopSettingsModel) -> ShopSettingsSchema:
+    is_open, opened_at, effective_close = resolve_shop_window(settings)
     return ShopSettingsSchema(
         shop_name=settings.shop_name,
         open_time=settings.open_time,
@@ -69,7 +71,18 @@ async def get_shop_settings(db: AsyncSession = Depends(get_db)) -> ShopSettingsS
             end_time=settings.lunch_end,
         ),
         slot_duration_minutes=settings.slot_duration_minutes,
+        is_shop_open=is_open,
+        shop_opened_at=opened_at,
+        effective_close_at=effective_close,
+        planned_close_at=ensure_utc(settings.planned_close_at) if settings.planned_close_at else None,
     )
+
+
+@router.get("/settings", response_model=ShopSettingsSchema)
+async def get_shop_settings(db: AsyncSession = Depends(get_db)) -> ShopSettingsSchema:
+    settings = await get_or_create_shop_settings(db)
+    await db.commit()
+    return _serialize_shop_settings(settings)
 
 
 @router.put("/admin/settings", response_model=ShopSettingsSchema)
@@ -88,7 +101,57 @@ async def update_shop_settings(
     settings.lunch_end = payload.lunch_break.end_time
     settings.slot_duration_minutes = payload.slot_duration_minutes
     await db.commit()
-    return payload
+    return _serialize_shop_settings(settings)
+
+
+@router.post("/admin/shop/open", response_model=ShopSettingsSchema)
+async def open_shop(
+    payload: ShopOpenRequest | None = None,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> ShopSettingsSchema:
+    settings = await get_or_create_shop_settings(db)
+    now_utc = datetime.now(timezone.utc)
+    settings.shop_opened_at = now_utc
+    settings.shop_closed_at = None
+    if payload and payload.planned_close_time:
+        settings.planned_close_at = parse_planned_close_hhmm(now_utc, payload.planned_close_time)
+    else:
+        settings.planned_close_at = None
+    await db.commit()
+    return _serialize_shop_settings(settings)
+
+
+@router.post("/admin/shop/close", response_model=ShopSettingsSchema)
+async def close_shop(
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> ShopSettingsSchema:
+    settings = await get_or_create_shop_settings(db)
+    settings.shop_closed_at = datetime.now(timezone.utc)
+    await db.commit()
+    return _serialize_shop_settings(settings)
+
+
+@router.patch("/admin/shop/close-time", response_model=ShopSettingsSchema)
+async def set_shop_close_time(
+    payload: ShopCloseTimeRequest,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> ShopSettingsSchema:
+    settings = await get_or_create_shop_settings(db)
+    is_open, opened_at, _ = resolve_shop_window(settings)
+    if not is_open or opened_at is None:
+        raise HTTPException(status_code=400, detail="Open the shop first before setting a closing time.")
+    if payload.planned_close_time:
+        planned = parse_planned_close_hhmm(opened_at, payload.planned_close_time)
+        if planned <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=400, detail="Closing time must be in the future.")
+        settings.planned_close_at = planned
+    else:
+        settings.planned_close_at = None
+    await db.commit()
+    return _serialize_shop_settings(settings)
 
 
 @router.get("/services", response_model=list[ServiceRead])
@@ -127,6 +190,14 @@ async def get_availability(
 async def book_appointment(
     payload: BookingCreate, db: AsyncSession = Depends(get_db)
 ) -> Appointment:
+    shop_settings = await get_or_create_shop_settings(db)
+    is_open, _, effective_close = resolve_shop_window(shop_settings)
+    if not is_open or effective_close is None:
+        raise HTTPException(
+            status_code=400,
+            detail="The shop is currently closed for bookings.",
+        )
+
     service = await get_service_or_404(db, payload.service_id)
     staff = await get_staff_or_404(db, payload.staff_id)
     today_ist = current_ist_date()
@@ -137,6 +208,11 @@ async def book_appointment(
         )
     start_time = ensure_utc(payload.start_time)
     end_time = start_time + timedelta(minutes=service.duration_minutes)
+    if end_time > effective_close:
+        raise HTTPException(
+            status_code=400,
+            detail="Selected slot ends after the shop closing time.",
+        )
 
     await assert_booking_slot_available(
         db, staff_id=payload.staff_id, start_time=start_time, end_time=end_time
@@ -594,6 +670,14 @@ async def staff_check_in(
         )
     if profile is None:
         raise HTTPException(status_code=404, detail="Barber not found")
+
+    shop_settings = await get_or_create_shop_settings(db)
+    is_open, _, _ = resolve_shop_window(shop_settings)
+    if not is_open:
+        raise HTTPException(
+            status_code=400,
+            detail="Shop is currently closed. Ask the owner to open the shop first.",
+        )
 
     profile.checked_in_date = current_ist_date()
     profile.checked_out_date = None

@@ -98,6 +98,43 @@ async def get_or_create_shop_settings(db: AsyncSession) -> ShopSettingsModel:
     return settings
 
 
+def resolve_shop_window(
+    settings: ShopSettingsModel, now_utc: datetime | None = None
+) -> tuple[bool, datetime | None, datetime | None]:
+    now = now_utc or datetime.now(timezone.utc)
+    if settings.shop_opened_at is None:
+        return False, None, None
+
+    opened_at = ensure_utc(settings.shop_opened_at)
+    max_close = opened_at + timedelta(hours=12)
+    effective_close = max_close
+    if settings.planned_close_at is not None:
+        planned = ensure_utc(settings.planned_close_at)
+        if planned > opened_at:
+            effective_close = min(max_close, planned)
+
+    if settings.shop_closed_at is not None:
+        closed_at = ensure_utc(settings.shop_closed_at)
+        if closed_at >= opened_at:
+            return False, opened_at, closed_at
+
+    if now >= effective_close:
+        return False, opened_at, effective_close
+
+    return True, opened_at, effective_close
+
+
+def parse_planned_close_hhmm(opened_at_utc: datetime, close_hhmm: str) -> datetime:
+    close_t = parse_hhmm(close_hhmm, time(21, 0))
+    opened_ist = opened_at_utc.astimezone(IST)
+    candidate_ist = datetime.combine(opened_ist.date(), close_t, tzinfo=IST)
+    if candidate_ist <= opened_ist:
+        candidate_ist += timedelta(days=1)
+    candidate_utc = candidate_ist.astimezone(timezone.utc)
+    max_close = opened_at_utc + timedelta(hours=12)
+    return min(candidate_utc, max_close)
+
+
 CONSULTATION_SERVICE_ID = UUID("00000000-0000-4000-8000-00000000FFFE")
 WALK_IN_SERVICE_ID = UUID("00000000-0000-4000-8000-00000000FFFF")
 
@@ -172,23 +209,15 @@ async def calculate_availability(
     if target_date == today and (staff.checked_in_date != today or staff.checked_out_date == today):
         return []
     shop_settings = await get_or_create_shop_settings(db)
-
-    # Convert Python weekday (Mon=0..Sun=6) to JS getDay() (Sun=0..Sat=6)
-    js_day_of_week = (target_date.weekday() + 1) % 7
-    if js_day_of_week in (shop_settings.closed_days or []):
-        return []
-
-    open_t = parse_hhmm(shop_settings.open_time, time(9, 0))
-    close_t = parse_hhmm(shop_settings.close_time, time(19, 0))
-    if open_t >= close_t:
+    now_utc = datetime.now(timezone.utc)
+    is_open, opened_at, effective_close = resolve_shop_window(shop_settings, now_utc)
+    if not is_open or opened_at is None or effective_close is None:
         return []
 
     day_start = datetime.combine(target_date, time.min, tzinfo=IST).astimezone(timezone.utc)
     day_end = day_start + timedelta(days=1)
 
-    working_ranges = [
-        TimeRange(combine_ist(target_date, open_t), combine_ist(target_date, close_t))
-    ]
+    working_ranges = [TimeRange(opened_at, effective_close)]
     break_ranges: list[TimeRange] = []
     if shop_settings.lunch_enabled:
         lunch_start_t = parse_hhmm(shop_settings.lunch_start, time(13, 0))
@@ -198,9 +227,11 @@ async def calculate_availability(
                 TimeRange(combine_ist(target_date, lunch_start_t), combine_ist(target_date, lunch_end_t))
             )
 
+    query_start = min(day_start, opened_at)
+    query_end = max(day_end, effective_close)
     appointments = (
         await db.scalars(
-            appointment_overlap_query(staff_id, day_start, day_end).order_by(Appointment.start_time)
+            appointment_overlap_query(staff_id, query_start, query_end).order_by(Appointment.start_time)
         )
     ).all()
     blockers = break_ranges + [
@@ -209,15 +240,14 @@ async def calculate_availability(
     ]
 
     # If target date is today, block past time in UTC/IST
-    now_utc = datetime.now(timezone.utc)
     if target_date == today:
-        blockers.append(TimeRange(day_start, now_utc))
+        blockers.append(TimeRange(query_start, now_utc))
 
     open_ranges = subtract_many(working_ranges, blockers)
     duration = timedelta(minutes=service.duration_minutes)
-    step = timedelta(minutes=shop_settings.slot_duration_minutes or 30)
+    step_minutes = shop_settings.slot_duration_minutes or 30
+    step = timedelta(minutes=step_minutes)
 
-    # Regular shop grid slots (aligned to open_time + k * step)
     slots: list[TimeRange] = []
     seen_starts: set[datetime] = set()
 
@@ -232,10 +262,11 @@ async def calculate_availability(
             slots.append(TimeRange(immediate_start, immediate_end))
             seen_starts.add(immediate_start)
 
-    # Grid-aligned slots from shop open_time
-    grid_cursor = combine_ist(target_date, open_t)
-    shop_close_utc = combine_ist(target_date, close_t)
-    while grid_cursor + duration <= shop_close_utc:
+    # Grid-aligned slots on clean clock boundaries from opened_at up to effective_close
+    grid_cursor = day_start
+    while grid_cursor < opened_at:
+        grid_cursor += step
+    while grid_cursor + duration <= effective_close:
         grid_end = grid_cursor + duration
         if (
             grid_cursor not in seen_starts

@@ -123,3 +123,6 @@ class ShopSettingsModel(Base):
     lunch_start: Mapped[str] = mapped_column(String(8), default="13:00", nullable=False)
     lunch_end: Mapped[str] = mapped_column(String(8), default="13:30", nullable=False)
     slot_duration_minutes: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+    shop_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    shop_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    planned_close_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
