@@ -4,7 +4,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import Select, select
+from sqlalchemy import Select, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import Appointment, Service, ShopSettingsModel, StaffProfile, StaffSchedule
@@ -12,6 +12,7 @@ from app.models.enums import AppointmentStatus
 
 IST = ZoneInfo("Asia/Kolkata")
 MAX_BOOKING_DAYS = 0  # Today only
+PENDING_EXPIRY_MINUTES = 5
 BLOCKING_STATUSES = (
     AppointmentStatus.PENDING,
     AppointmentStatus.CONFIRMED,
@@ -106,33 +107,27 @@ def resolve_shop_window(
         return False, None, None
 
     opened_at = ensure_utc(settings.shop_opened_at)
-    max_close = opened_at + timedelta(hours=12)
-    effective_close = max_close
-    if settings.planned_close_at is not None:
-        planned = ensure_utc(settings.planned_close_at)
-        if planned > opened_at:
-            effective_close = min(max_close, planned)
-
     if settings.shop_closed_at is not None:
         closed_at = ensure_utc(settings.shop_closed_at)
         if closed_at >= opened_at:
             return False, opened_at, closed_at
 
-    if now >= effective_close:
-        return False, opened_at, effective_close
+    if settings.planned_close_at is not None:
+        planned = ensure_utc(settings.planned_close_at)
+        if now >= planned:
+            return False, opened_at, planned
+        return True, opened_at, planned
 
-    return True, opened_at, effective_close
+    return True, opened_at, now + timedelta(hours=12)
 
 
-def parse_planned_close_hhmm(opened_at_utc: datetime, close_hhmm: str) -> datetime:
+def parse_planned_close_hhmm(reference_utc: datetime, close_hhmm: str) -> datetime:
     close_t = parse_hhmm(close_hhmm, time(21, 0))
-    opened_ist = opened_at_utc.astimezone(IST)
-    candidate_ist = datetime.combine(opened_ist.date(), close_t, tzinfo=IST)
-    if candidate_ist <= opened_ist:
+    ref_ist = reference_utc.astimezone(IST)
+    candidate_ist = datetime.combine(ref_ist.date(), close_t, tzinfo=IST)
+    if candidate_ist <= ref_ist:
         candidate_ist += timedelta(days=1)
-    candidate_utc = candidate_ist.astimezone(timezone.utc)
-    max_close = opened_at_utc + timedelta(hours=12)
-    return min(candidate_utc, max_close)
+    return candidate_ist.astimezone(timezone.utc)
 
 
 CONSULTATION_SERVICE_ID = UUID("00000000-0000-4000-8000-00000000FFFE")
@@ -182,6 +177,19 @@ async def get_staff_or_404(db: AsyncSession, staff_id: UUID) -> StaffProfile:
     return staff
 
 
+async def expire_stale_pending_appointments(db: AsyncSession) -> int:
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=PENDING_EXPIRY_MINUTES)
+    result = await db.execute(
+        update(Appointment)
+        .where(
+            Appointment.status == AppointmentStatus.PENDING,
+            Appointment.created_at < cutoff,
+        )
+        .values(status=AppointmentStatus.CANCELLED, action_token=None)
+    )
+    return result.rowcount or 0
+
+
 def appointment_overlap_query(
     staff_id: UUID, start_time: datetime, end_time: datetime
 ) -> Select[tuple[Appointment]]:
@@ -196,6 +204,9 @@ def appointment_overlap_query(
 async def calculate_availability(
     db: AsyncSession, *, staff_id: UUID, service_id: UUID | None, target_date: date
 ) -> list[TimeRange]:
+    if await expire_stale_pending_appointments(db) > 0:
+        await db.commit()
+
     today = current_ist_date()
     max_date = today + timedelta(days=MAX_BOOKING_DAYS)
     if target_date < today or target_date > max_date:

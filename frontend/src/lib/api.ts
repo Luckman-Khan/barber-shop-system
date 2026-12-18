@@ -1210,68 +1210,73 @@ export function calculateStaffTimelineFromAppointments(
   customSettings?: ShopSettings,
 ): StaffTimeline {
   const settings = customSettings ?? loadSettings();
-  const now = new Date();
-  const todayStr = getISTDateString(now);
+  if (!settings.is_shop_open || !settings.shop_opened_at || !settings.effective_close_at) {
+    return { staff, date, slots: [] };
+  }
 
-  const shopStartMin = parseTimeToMinutes(settings.open_time || "09:00");
-  const shopEndMin = parseTimeToMinutes(settings.close_time || "19:00");
+  const nowMs = Date.now();
   const stepMinutes = durationMinutes || settings.slot_duration_minutes || 30;
+  const stepMs = stepMinutes * 60 * 1000;
 
-  const utcNow = now.getTime();
+  const windowStartMs = settings.planned_close_at
+    ? new Date(settings.shop_opened_at).getTime()
+    : Math.max(new Date(settings.shop_opened_at).getTime(), nowMs - stepMs);
+  const windowEndMs = settings.planned_close_at
+    ? new Date(settings.planned_close_at).getTime()
+    : nowMs + 12 * 60 * 60 * 1000;
+  if (Number.isNaN(windowStartMs) || Number.isNaN(windowEndMs) || windowStartMs >= windowEndMs) {
+    return { staff, date, slots: [] };
+  }
+
   const istOffsetMs = 5.5 * 60 * 60 * 1000;
-  const istDate = new Date(utcNow + istOffsetMs);
-  const currentISTTotalMinutes = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+  const dayStartMs = new Date(`${date}T00:00:00+05:30`).getTime();
 
-  const blockingAppointments = appointments.filter((a) => {
-    if (a.staff_id !== staff.id) return false;
-    if (a.status === "DECLINED" || a.status === "CANCELLED") return false;
-    const aDate = getISTDateString(new Date(a.start_time));
-    return aDate === date;
-  });
-
-  const slots: TimelineSlot[] = [];
-  let currentMin = shopStartMin;
+  const blockingAppointments = appointments.filter(
+    (a) => a.staff_id === staff.id && a.status !== "DECLINED" && a.status !== "CANCELLED",
+  );
 
   const lunchStart = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.start_time) : -1;
   const lunchEnd = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.end_time) : -1;
 
-  while (currentMin + stepMinutes <= shopEndMin) {
-    const slotStart = currentMin;
-    const slotEnd = currentMin + stepMinutes;
+  const slots: TimelineSlot[] = [];
+  let cursorMs = dayStartMs;
+  while (cursorMs < windowStartMs) {
+    cursorMs += stepMs;
+  }
 
-    const startH = Math.floor(slotStart / 60).toString().padStart(2, "0");
-    const startM = (slotStart % 60).toString().padStart(2, "0");
-    const endH = Math.floor(slotEnd / 60).toString().padStart(2, "0");
-    const endM = (slotEnd % 60).toString().padStart(2, "0");
+  while (cursorMs + stepMs <= windowEndMs) {
+    const slotStartMs = cursorMs;
+    const slotEndMs = cursorMs + stepMs;
 
-    const startTimeISO = `${date}T${startH}:${startM}:00+05:30`;
-    const endTimeISO = `${date}T${endH}:${endM}:00+05:30`;
+    const startTimeISO = new Date(slotStartMs).toISOString();
+    const endTimeISO = new Date(slotEndMs).toISOString();
 
     let matchingAppt: Appointment | undefined;
     for (const appt of blockingAppointments) {
-      const aStart = new Date(appt.start_time);
-      const aEnd = new Date(appt.end_time);
-      const apptISTStart = new Date(aStart.getTime() + istOffsetMs);
-      const apptISTEnd = new Date(aEnd.getTime() + istOffsetMs);
-      const aStartMin = apptISTStart.getUTCHours() * 60 + apptISTStart.getUTCMinutes();
-      const aEndMin = apptISTEnd.getUTCHours() * 60 + apptISTEnd.getUTCMinutes();
-
-      if (slotStart < aEndMin && slotEnd > aStartMin) {
+      const aStartMs = new Date(appt.start_time).getTime();
+      const aEndMs = new Date(appt.end_time).getTime();
+      if (slotStartMs < aEndMs && slotEndMs > aStartMs) {
         matchingAppt = appt;
         break;
       }
     }
 
-    const isLunch = settings.lunch_break?.enabled && slotStart < lunchEnd && slotEnd > lunchStart;
-    const isPast = date === todayStr && slotStart <= currentISTTotalMinutes;
+    const slotStartIST = new Date(slotStartMs + istOffsetMs);
+    const slotEndIST = new Date(slotEndMs + istOffsetMs);
+    const slotStartMin = slotStartIST.getUTCHours() * 60 + slotStartIST.getUTCMinutes();
+    const slotEndMin = slotEndIST.getUTCHours() * 60 + slotEndIST.getUTCMinutes();
+    const isLunch = settings.lunch_break?.enabled && slotStartMin < lunchEnd && slotEndMin > lunchStart;
+    const isPast = slotStartMs <= nowMs;
 
     let status: TimelineSlotStatus = "available";
-    if (isPast) {
+    if (matchingAppt?.status === "COMPLETED") {
+      status = "completed";
+    } else if (matchingAppt) {
+      status = "booked";
+    } else if (isPast) {
       status = "past";
     } else if (isLunch) {
       status = "break";
-    } else if (matchingAppt) {
-      status = matchingAppt.status === "COMPLETED" ? "completed" : "booked";
     }
 
     slots.push({
@@ -1281,7 +1286,7 @@ export function calculateStaffTimelineFromAppointments(
       appointment: matchingAppt,
     });
 
-    currentMin += stepMinutes;
+    cursorMs += stepMs;
   }
 
   return { staff, date, slots };

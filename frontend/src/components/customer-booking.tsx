@@ -454,15 +454,17 @@ export function CustomerBooking() {
             </div>
           </div>
         )}
-        {step < 4 && isShopOpen && shopSettings.effective_close_at && (
+        {step < 4 && isShopOpen && (
           <div className="mb-6 px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-xs flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 font-medium">
               <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
               Shop is Open Now
             </span>
-            <span className="font-mono text-emerald-300">
-              Bookings open until {formatTime(shopSettings.effective_close_at)}
-            </span>
+            {shopSettings.planned_close_at && (
+              <span className="font-mono text-emerald-300">
+                Bookings open until {formatTime(shopSettings.planned_close_at)}
+              </span>
+            )}
           </div>
         )}
 
@@ -1026,6 +1028,19 @@ export function CustomerBooking() {
               <div className="p-4 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 animate-in zoom-in-95 duration-300 shadow-lg shadow-emerald-500/10">
                 <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0" />
                 <span>Great news! The barber just accepted your booking. Your chair is reserved!</span>
+              </div>
+            )}
+
+            {appointment.status === "PENDING" && (
+              <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs font-medium text-center">
+                Waiting for barber confirmation — auto-cancels if not accepted within 5 minutes.
+              </div>
+            )}
+
+            {appointment.status === "CANCELLED" && (
+              <div className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5">
+                <AlertCircle className="h-5 w-5 text-rose-400 shrink-0" />
+                <span>This booking was cancelled or expired after 5 minutes without acceptance. You can book another slot.</span>
               </div>
             )}
 

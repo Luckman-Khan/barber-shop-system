@@ -45,6 +45,7 @@ from app.services.availability import (
     calculate_availability,
     current_ist_date,
     ensure_utc,
+    expire_stale_pending_appointments,
     get_or_create_shop_settings,
     get_or_create_special_service,
     get_service_or_404,
@@ -190,6 +191,7 @@ async def get_availability(
 async def book_appointment(
     payload: BookingCreate, db: AsyncSession = Depends(get_db)
 ) -> Appointment:
+    await expire_stale_pending_appointments(db)
     shop_settings = await get_or_create_shop_settings(db)
     is_open, _, effective_close = resolve_shop_window(shop_settings)
     if not is_open or effective_close is None:
@@ -316,6 +318,9 @@ async def daily_schedule(
     current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF)),
     db: AsyncSession = Depends(get_db),
 ) -> DailyScheduleResponse:
+    if await expire_stale_pending_appointments(db) > 0:
+        await db.commit()
+
     day_start = datetime.combine(target_date, time.min, tzinfo=IST).astimezone(timezone.utc)
     day_end = day_start + timedelta(days=1)
     
@@ -361,11 +366,19 @@ async def update_appointment_status(
     }
     if payload.status not in allowed:
         raise HTTPException(status_code=400, detail="Unsupported appointment status transition")
+    if await expire_stale_pending_appointments(db) > 0:
+        await db.commit()
+
     appointment = await db.scalar(
         select(Appointment).where(Appointment.id == appointment_id).with_for_update()
     )
     if appointment is None:
         raise HTTPException(status_code=404, detail="Appointment not found")
+    if appointment.status == AppointmentStatus.CANCELLED and payload.status == AppointmentStatus.CONFIRMED:
+        raise HTTPException(
+            status_code=400,
+            detail="Booking request was auto-cancelled (not accepted within 5 minutes).",
+        )
 
     # Staff can only update their own appointments
     if current_user.role == UserRole.STAFF:
@@ -439,6 +452,8 @@ async def device_bookings_lookup(
     payload: DeviceBookingsLookup,
     db: AsyncSession = Depends(get_db),
 ) -> list[Appointment]:
+    if await expire_stale_pending_appointments(db) > 0:
+        await db.commit()
     if not payload.appointment_ids:
         return []
     customer = await db.scalar(select(User).where(User.phone_number == payload.phone_number))
@@ -720,6 +735,8 @@ async def my_appointments(
     current_user: User = Depends(require_roles(UserRole.CUSTOMER, UserRole.ADMIN, UserRole.STAFF)),
     db: AsyncSession = Depends(get_db),
 ) -> list[Appointment]:
+    if await expire_stale_pending_appointments(db) > 0:
+        await db.commit()
     return list(
         await db.scalars(
             select(Appointment)
@@ -807,6 +824,8 @@ async def pin_login(payload: PINLogin, db: AsyncSession = Depends(get_db)) -> To
 async def _apply_token_action(
     db: AsyncSession, token: str, new_status: AppointmentStatus
 ) -> Appointment:
+    if await expire_stale_pending_appointments(db) > 0:
+        await db.commit()
     appointment = await db.scalar(
         select(Appointment)
         .options(

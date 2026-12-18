@@ -388,7 +388,7 @@ export function Dashboard() {
         shopSettings,
       );
       const openSlots =
-        staff.is_available_today === false
+        !isShopOpen || !staff.is_available_today
           ? 0
           : timeline.slots.filter((s) => s.status === "available").length;
 
@@ -448,7 +448,7 @@ export function Dashboard() {
         liveState,
       };
     });
-  }, [selectedDate, currentUser]);
+  }, [selectedDate, currentUser, activeStaffList, appointments, shopSettings, isShopOpen]);
 
   const getStatusBadge = (status: AppointmentStatus) => {
     switch (status) {
@@ -569,11 +569,6 @@ export function Dashboard() {
               <h1 className="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight text-white font-sans">
                 {isOwner ? "Shop Operations & Chair Radar" : `Chair Queue: ${currentUser?.name}`}
               </h1>
-              <p className="mt-1 text-xs sm:text-sm text-zinc-400">
-                {isOwner
-                  ? "Live visual telemetry of all barber chairs, active cuts, pending requests, and shop revenues."
-                  : "Private chair workspace: manage your assigned customer appointments and personal chair slots."}
-              </p>
             </div>
 
             {/* Actions: Owner has Manage Barbers + QR; Barber has Check-In/Out + Set Busy (Walk-in) */}
@@ -709,22 +704,20 @@ export function Dashboard() {
                 <span className="text-sm font-bold text-white">
                   {isShopOpen ? "Shop is Open" : "Shop is Currently Closed"}
                 </span>
-                {isShopOpen && shopSettings.effective_close_at && (
+                {isShopOpen && shopSettings.planned_close_at && (
                   <Badge
                     variant="outline"
                     className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[11px] font-mono"
                   >
-                    Closes {formatTime(shopSettings.effective_close_at)}
+                    Closes {formatTime(shopSettings.planned_close_at)}
                   </Badge>
                 )}
               </div>
-              <p className="text-xs text-zinc-400">
-                {isShopOpen && shopSettings.shop_opened_at
-                  ? `Opened at ${formatTime(shopSettings.shop_opened_at)} · Dynamic 12-hour booking window${
-                      shopSettings.planned_close_at ? " (custom close time set)" : ""
-                    }.`
-                  : "Open the shop so barbers can check in and customers can book slots (12-hour dynamic window)."}
-              </p>
+              {!isShopOpen && (
+                <p className="text-xs text-zinc-400">
+                  Open the shop so barbers can check in and customers can book slots (12-hour dynamic window).
+                </p>
+              )}
               {shopActionError && (
                 <p className="text-xs text-rose-400 font-medium">{shopActionError}</p>
               )}
@@ -983,9 +976,6 @@ export function Dashboard() {
                   Owner Tracking Active
                 </Badge>
               </div>
-              <p className="text-xs text-zinc-400">
-                Track each barber&apos;s real-time schedule, workload, open slots, and daily revenue.
-              </p>
             </CardHeader>
             <CardContent className="p-5 pt-0">
               <div className="overflow-x-auto">
@@ -1048,10 +1038,14 @@ export function Dashboard() {
                                 {item.liveState.detail}
                               </span>
                             </div>
-                          ) : item.staff.is_available_today === false ? (
+                          ) : !isShopOpen || !item.staff.is_available_today ? (
                             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-900 text-zinc-400 border border-zinc-700 text-[11px] font-semibold w-fit">
                               <span className="h-2 w-2 rounded-full bg-zinc-500" />
-                              {item.staff.checked_out_today ? "Checked Out" : "Not Checked In"}
+                              {!isShopOpen
+                                ? "Shop Closed"
+                                : item.staff.checked_out_today
+                                  ? "Checked Out"
+                                  : "Not Checked In"}
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700 text-[11px] font-semibold w-fit">
@@ -1224,11 +1218,6 @@ export function Dashboard() {
                 <Clock className="h-4 w-4 text-orange-400" />
                 {isOwner ? `Live Chair Slots & Timelines (${selectedDate})` : `My Chair Availability & Slots (${selectedDate})`}
               </h2>
-              <p className="text-xs text-zinc-400">
-                {isOwner
-                  ? `Real-time availability slots across all tracked chairs (${shopSettings.open_time} - ${shopSettings.close_time}).`
-                  : `Your real-time appointment schedule and chair bookings (${shopSettings.open_time} - ${shopSettings.close_time}).`}
-              </p>
             </div>
 
             {/* Slot Legend */}
@@ -1272,18 +1261,13 @@ export function Dashboard() {
                             {timeline.staff.user.name.charAt(0)}
                           </div>
                         )}
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-sm text-zinc-100">{timeline.staff.user.name}</span>
-                            {!isCheckedIn && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-400 font-semibold">
-                                {timeline.staff.checked_out_today ? "Checked Out" : "Not Checked In"}
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[11px] text-zinc-400 block font-mono">
-                            {isOwner ? "Master Barber Chair" : "Your Assigned Chair"}
-                          </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm text-zinc-100">{timeline.staff.user.name}</span>
+                          {!isCheckedIn && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-zinc-400 font-semibold">
+                              {timeline.staff.checked_out_today ? "Checked Out" : "Not Checked In"}
+                            </span>
+                          )}
                         </div>
                       </div>
 
