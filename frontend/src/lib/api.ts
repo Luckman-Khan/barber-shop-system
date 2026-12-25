@@ -1345,70 +1345,51 @@ export function calculateStaffTimelineFromAppointments(
   }
 
   const istOffsetMs = 5.5 * 60 * 60 * 1000;
-  const dayStartMs = new Date(`${date}T00:00:00+05:30`).getTime();
-
   const lunchStart = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.start_time) : -1;
   const lunchEnd = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.end_time) : -1;
 
-  const slots: TimelineSlot[] = [];
-  const matchedAppointmentIds = new Set<string>();
-  let cursorMs = dayStartMs;
-  while (cursorMs < windowStartMs) {
-    cursorMs += stepMs;
+  // Always show actual bookings at their exact dynamic start/end times
+  // (e.g. 7:50 PM - 8:20 PM instead of snapping them onto a fixed 7:30 / 8:00 grid).
+  const slots: TimelineSlot[] = buildAppointmentOnlySlots(blockingAppointments);
+
+  // Generate dynamic future open slots from current IST time rounded up to the next 5-min mark,
+  // stepping by `stepMs` (default 30 min) to match the customer booking screen.
+  const nowIST = new Date(nowMs + istOffsetMs);
+  const remMin = nowIST.getUTCMinutes() % 5;
+  const addMin = remMin !== 0 ? 5 - remMin : 5;
+  let cursorMs = nowMs - (nowMs % 60_000) + addMin * 60_000;
+  if (cursorMs < windowStartMs) {
+    cursorMs = windowStartMs;
   }
 
   while (cursorMs + stepMs <= windowEndMs) {
     const slotStartMs = cursorMs;
     const slotEndMs = cursorMs + stepMs;
 
-    const startTimeISO = new Date(slotStartMs).toISOString();
-    const endTimeISO = new Date(slotEndMs).toISOString();
-
-    let matchingAppt: Appointment | undefined;
-    for (const appt of blockingAppointments) {
+    const overlapsBooking = blockingAppointments.some((appt) => {
       const aStartMs = new Date(appt.start_time).getTime();
       const aEndMs = new Date(appt.end_time).getTime();
-      if (slotStartMs < aEndMs && slotEndMs > aStartMs) {
-        matchingAppt = appt;
-        matchedAppointmentIds.add(appt.id);
-        break;
-      }
-    }
-
-    const slotStartIST = new Date(slotStartMs + istOffsetMs);
-    const slotEndIST = new Date(slotEndMs + istOffsetMs);
-    const slotStartMin = slotStartIST.getUTCHours() * 60 + slotStartIST.getUTCMinutes();
-    const slotEndMin = slotEndIST.getUTCHours() * 60 + slotEndIST.getUTCMinutes();
-    const isLunch = settings.lunch_break?.enabled && slotStartMin < lunchEnd && slotEndMin > lunchStart;
-    const isPast = slotStartMs <= nowMs;
-
-    let status: TimelineSlotStatus = "available";
-    if (matchingAppt?.status === "COMPLETED") {
-      status = "completed";
-    } else if (matchingAppt) {
-      status = "booked";
-    } else if (isPast) {
-      status = "past";
-    } else if (isLunch) {
-      status = "break";
-    }
-
-    slots.push({
-      start_time: startTimeISO,
-      end_time: endTimeISO,
-      status,
-      appointment: matchingAppt,
+      return slotStartMs < aEndMs && slotEndMs > aStartMs;
     });
+
+    if (!overlapsBooking) {
+      const slotStartIST = new Date(slotStartMs + istOffsetMs);
+      const slotEndIST = new Date(slotEndMs + istOffsetMs);
+      const slotStartMin = slotStartIST.getUTCHours() * 60 + slotStartIST.getUTCMinutes();
+      const slotEndMin = slotEndIST.getUTCHours() * 60 + slotEndIST.getUTCMinutes();
+      const isLunch = settings.lunch_break?.enabled && slotStartMin < lunchEnd && slotEndMin > lunchStart;
+
+      slots.push({
+        start_time: new Date(slotStartMs).toISOString(),
+        end_time: new Date(slotEndMs).toISOString(),
+        status: isLunch ? "break" : "available",
+      });
+    }
 
     cursorMs += stepMs;
   }
 
-  // Ensure any pre-made bookings outside the current open window (e.g. close time moved earlier) remain visible
-  const unmatchedAppointments = blockingAppointments.filter((a) => !matchedAppointmentIds.has(a.id));
-  if (unmatchedAppointments.length > 0) {
-    slots.push(...buildAppointmentOnlySlots(unmatchedAppointments));
-    slots.sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
-  }
+  slots.sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
 
   return { staff, date, slots };
 }
