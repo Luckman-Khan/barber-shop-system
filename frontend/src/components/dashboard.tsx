@@ -215,7 +215,8 @@ export function Dashboard() {
 
         if (isForMe || isOwner) {
           playNotificationChime();
-              const barber = staffList.find((s) => s.id === appt.staff_id);
+              const liveStaff = queryClient.getQueryData<Staff[]>(["staff"]) ?? staffList;
+          const barber = liveStaff.find((s) => s.id === appt.staff_id);
           const barberName = barber?.user.name || "Master Barber";
           const msg = isForMe
             ? `New Booking: ${appt.customer.name} booked ${getAppointmentTitle(appt)} at ${formatTime(appt.start_time)} IST!`
@@ -1122,7 +1123,7 @@ export function Dashboard() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {pending.map((appt) => {
-                const assignedStaff = staffList.find((s) => s.id === appt.staff_id);
+                const assignedStaff = activeStaffList.find((s) => s.id === appt.staff_id);
                 return (
                   <div
                     key={appt.id}
@@ -1196,7 +1197,7 @@ export function Dashboard() {
               >
                 All Chairs (Track Everyone)
               </Button>
-              {staffList.map((staff) => (
+              {activeStaffList.map((staff) => (
                 <Button
                   key={staff.id}
                   variant={selectedStaffFilter === staff.id ? "default" : "outline"}
@@ -1365,7 +1366,7 @@ export function Dashboard() {
           ) : (
             <div className="space-y-3">
               {appointments.map((appt) => {
-                const assignedStaff = staffList.find((s) => s.id === appt.staff_id);
+                const assignedStaff = activeStaffList.find((s) => s.id === appt.staff_id);
                 return (
                   <Card
                     key={appt.id}
