@@ -375,7 +375,7 @@ export function CustomerBooking() {
     if (!slot || !customer.name.trim() || !customer.phone.trim()) return;
     const phoneNumber = normalizeIndianMobileNumber(customer.phone);
     if (!phoneNumber) {
-      setErrorMessage("Enter a valid Indian mobile number, for example +91 98765 43210.");
+      setErrorMessage("Enter a valid Indian mobile number");
       return;
     }
     setErrorMessage(null);
@@ -1257,14 +1257,14 @@ export function CustomerBooking() {
 
             {appointment.status === "PENDING" && (
               <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs font-medium text-center">
-                Waiting for barber confirmation — auto-cancels if not accepted within 5 minutes.
+                Waiting for barber confirmation — auto-cancels if not accepted within 10 minutes.
               </div>
             )}
 
             {appointment.status === "CANCELLED" && (
               <div className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5">
                 <AlertCircle className="h-5 w-5 text-rose-400 shrink-0" />
-                <span>This booking was cancelled or expired after 5 minutes without acceptance. You can book another slot.</span>
+                <span>This booking was cancelled or expired after 10 minutes without acceptance. You can book another slot.</span>
               </div>
             )}
 

@@ -23,6 +23,24 @@ async def lifespan(_: FastAPI):
         )
         await conn.execute(
             text(
+                "ALTER TABLE IF EXISTS users "
+                "ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0, "
+                "ADD COLUMN IF NOT EXISTS email VARCHAR(255), "
+                "ADD COLUMN IF NOT EXISTS google_sub VARCHAR(128)"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email) WHERE email IS NOT NULL"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL"
+            )
+        )
+        await conn.execute(
+            text(
                 "CREATE TABLE IF NOT EXISTS appointment_services ("
                 "appointment_id UUID NOT NULL REFERENCES appointments(id) ON DELETE CASCADE, "
                 "service_id UUID NOT NULL REFERENCES services(id) ON DELETE CASCADE, "

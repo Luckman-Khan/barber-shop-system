@@ -12,7 +12,7 @@ from app.models.enums import AppointmentStatus
 
 IST = ZoneInfo("Asia/Kolkata")
 MAX_BOOKING_DAYS = 0  # Today only
-PENDING_EXPIRY_MINUTES = 5
+PENDING_EXPIRY_MINUTES = 10
 BLOCKING_STATUSES = (
     AppointmentStatus.PENDING,
     AppointmentStatus.CONFIRMED,
@@ -118,7 +118,10 @@ def resolve_shop_window(
             return False, opened_at, planned
         return True, opened_at, planned
 
-    return True, opened_at, now + timedelta(hours=12)
+    default_close = opened_at + timedelta(hours=12)
+    if now >= default_close:
+        return False, opened_at, default_close
+    return True, opened_at, default_close
 
 
 def parse_planned_close_hhmm(reference_utc: datetime, close_hhmm: str) -> datetime:
@@ -126,7 +129,10 @@ def parse_planned_close_hhmm(reference_utc: datetime, close_hhmm: str) -> dateti
     ref_ist = reference_utc.astimezone(IST)
     candidate_ist = datetime.combine(ref_ist.date(), close_t, tzinfo=IST)
     if candidate_ist <= ref_ist:
-        candidate_ist += timedelta(days=1)
+        raise HTTPException(
+            status_code=400,
+            detail="Closing time must be later today (in the future).",
+        )
     return candidate_ist.astimezone(timezone.utc)
 
 

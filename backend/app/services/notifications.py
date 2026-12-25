@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import timedelta, timezone
+import logging
 
 import httpx
 
@@ -7,6 +8,7 @@ from app.core.config import get_settings
 from app.models.entities import Appointment
 from app.models.enums import AppointmentStatus
 
+logger = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -66,14 +68,34 @@ class NotificationService:
         if not self.settings.notifications_enabled or not self.settings.whatsapp_cloud_api_url:
             return
         headers = {"Authorization": f"Bearer {self.settings.whatsapp_access_token}"}
+        action_text = ""
+        if payload.actions:
+            action_text = "\n" + "\n".join(
+                f"{label.capitalize()}: {url}" for label, url in payload.actions.items()
+            )
         data = {
             "messaging_product": "whatsapp",
             "to": payload.recipient,
             "type": "text",
-            "text": {"body": f"{payload.title}\n{payload.body}\n{payload.actions}"},
+            "text": {"body": f"{payload.title}\n{payload.body}{action_text}"},
         }
         async with httpx.AsyncClient(timeout=10) as client:
-            await client.post(self.settings.whatsapp_cloud_api_url, headers=headers, json=data)
+            response = await client.post(
+                self.settings.whatsapp_cloud_api_url, headers=headers, json=data
+            )
+            response.raise_for_status()
+
+    async def safe_dispatch_staff_request(self, appointment: Appointment) -> None:
+        try:
+            await self.dispatch_staff_request(appointment)
+        except Exception:
+            logger.exception("Failed to dispatch staff notification for appointment %s", appointment.id)
+
+    async def safe_dispatch_customer_update(self, appointment: Appointment) -> None:
+        try:
+            await self.dispatch_customer_update(appointment)
+        except Exception:
+            logger.exception("Failed to dispatch customer update for appointment %s", appointment.id)
 
     async def _send_web_push(self, payload: NotificationPayload) -> None:
         if not self.settings.notifications_enabled:

@@ -14,6 +14,7 @@ import {
 } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { GoogleSignInButton } from "@/components/google-sign-in-button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -133,7 +134,12 @@ export function LoginView() {
                 <Badge className="mt-3 bg-orange-500/15 text-orange-300">{currentUser.role}</Badge>
               </div>
               <div className="flex gap-3">
-                <Button className="flex-1 bg-[#FF5722] hover:bg-[#F4511E]" onClick={() => router.push("/dashboard")}>Open dashboard</Button>
+                <Button
+                  className="flex-1 bg-[#FF5722] hover:bg-[#F4511E]"
+                  onClick={() => router.push(currentUser.role === "CUSTOMER" ? "/my-bookings" : "/dashboard")}
+                >
+                  {currentUser.role === "CUSTOMER" ? "My bookings" : "Open dashboard"}
+                </Button>
                 <Button className="flex-1" variant="outline" onClick={handleLogout}>Log out</Button>
               </div>
             </CardContent>
@@ -141,14 +147,28 @@ export function LoginView() {
         ) : step === "phone" ? (
           <Card className="border-zinc-800 bg-zinc-900/70">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-white"><Lock className="h-5 w-5 text-orange-400" /> Staff sign-in</CardTitle>
-              <CardDescription>Customers book directly from the homepage and do not need an account.</CardDescription>
+              <CardTitle className="flex items-center gap-2 text-white"><Lock className="h-5 w-5 text-orange-400" /> Sign in</CardTitle>
+              <CardDescription>Continue with Google (customers, barbers &amp; owner) or sign in with your registered staff phone and PIN.</CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-5">
+              <GoogleSignInButton
+                onSuccess={(user) => {
+                  setCurrentUser(user);
+                  router.push(user.role === "CUSTOMER" ? "/my-bookings" : "/dashboard");
+                }}
+                onError={(msg) => setError(msg)}
+              />
+
+              <div className="flex items-center gap-3 text-[11px] uppercase tracking-wider text-zinc-500">
+                <span className="h-px flex-1 bg-zinc-800" />
+                <span>or staff phone &amp; PIN</span>
+                <span className="h-px flex-1 bg-zinc-800" />
+              </div>
+
               <form className="space-y-5" onSubmit={handlePhoneCheck}>
                 <div>
                   <Label htmlFor="phone-number">Registered mobile number</Label>
-                  <Input id="phone-number" type="tel" autoComplete="tel" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+91 98000 01001" className="mt-2 bg-zinc-950" required />
+                  <Input id="phone-number" type="tel" autoComplete="tel" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="Enter registered mobile number" className="mt-2 bg-zinc-950" required />
                 </div>
                 {error && <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}
                 <Button type="submit" disabled={isSubmitting} className="w-full bg-[#FF5722] font-bold hover:bg-[#F4511E]">

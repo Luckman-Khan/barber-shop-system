@@ -21,7 +21,7 @@ def normalize_indian_mobile_number(value: str) -> str:
         national_number = compact
 
     if not INDIAN_MOBILE_PATTERN.fullmatch(national_number):
-        raise ValueError("Enter a valid Indian mobile number, for example +919876543210")
+        raise ValueError("Enter a valid Indian mobile number")
     return f"+91{national_number}"
 
 
@@ -31,6 +31,7 @@ class UserRead(BaseModel):
     id: UUID
     name: str
     phone_number: str
+    email: str | None = None
     role: UserRole
 
 
@@ -92,6 +93,7 @@ class StaffRead(BaseModel):
 class StaffCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     phone_number: str = Field(min_length=10, max_length=32)
+    email: str | None = Field(default=None, max_length=255)
     bio: str | None = None
     photo_url: str | None = None
 
@@ -99,6 +101,14 @@ class StaffCreate(BaseModel):
     @classmethod
     def validate_indian_mobile_number(cls, value: str) -> str:
         return normalize_indian_mobile_number(value)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        return cleaned or None
 
 
 class AvailabilitySlot(BaseModel):
@@ -204,6 +214,10 @@ class PINSetup(BaseModel):
     @classmethod
     def validate_indian_mobile_number(cls, value: str) -> str:
         return normalize_indian_mobile_number(value)
+
+
+class GoogleLoginRequest(BaseModel):
+    credential: str = Field(min_length=20)
 
 
 class PINStatusResponse(BaseModel):

@@ -139,6 +139,7 @@ export type AuthUser = {
   id: string;
   name: string;
   phone_number: string;
+  email?: string | null;
   role: UserRole;
   staff_id?: string;
   bio?: string;
@@ -160,7 +161,7 @@ export type TokenResponse = {
 export const MAX_BOOKING_DAYS = 0; // Today only
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
-const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS !== "false";
+const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS === "true";
 
 export const mockServices: Service[] = [
   {
@@ -937,10 +938,13 @@ export function setAuthenticatedSession(user: AuthUser, accessToken?: string) {
   // Strictly tab-isolated session storage: keeps this tab locked to this entity
   window.sessionStorage.setItem(AUTH_KEY, JSON.stringify(user));
   if (user.role === "ADMIN" || user.role === "STAFF") {
-    window.sessionStorage.setItem(
-      "barber_admin_token",
-      accessToken || `mock_jwt_token_${user.id}`,
-    );
+    if (accessToken) {
+      window.sessionStorage.setItem("barber_admin_token", accessToken);
+    } else if (USE_MOCKS) {
+      window.sessionStorage.setItem("barber_admin_token", `mock_jwt_token_${user.id}`);
+    } else {
+      window.sessionStorage.removeItem("barber_admin_token");
+    }
   } else {
     window.sessionStorage.removeItem("barber_admin_token");
   }
@@ -953,6 +957,15 @@ export function setAuthUser(user: AuthUser) {
 
 export function logoutUser() {
   if (typeof window === "undefined") return;
+  const token = window.sessionStorage.getItem("barber_admin_token");
+  if (token && !token.startsWith("mock_jwt_token_")) {
+    void fetch(`${API_URL}/auth/logout`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {
+      /* ignore network failure during local sign-out */
+    });
+  }
   window.sessionStorage.removeItem(AUTH_KEY);
   window.sessionStorage.removeItem("barber_admin_token");
   window.dispatchEvent(new CustomEvent("barber_auth_updated", { detail: null }));
@@ -1063,7 +1076,7 @@ export function normalizeIndianMobileNumber(value: string): string {
     national = compact.slice(2);
   }
   if (!/^[6-9]\d{9}$/.test(national)) {
-    throw new Error("Enter a valid Indian mobile number (e.g. +91 98765 43210 or 9876543210).");
+    throw new Error("Enter a valid Indian mobile number");
   }
   return `+91${national}`;
 }
@@ -1418,6 +1431,12 @@ export function calculateStaffTimeline(
 }
 
 export const api = {
+  googleLogin: (credential: string): Promise<TokenResponse> =>
+    fetchJson<TokenResponse>("/auth/google", {
+      method: "POST",
+      body: JSON.stringify({ credential }),
+    }),
+
   checkPinStatus: (phoneNumber: string): Promise<PINStatusResponse> => {
     const normalizedPhone = normalizeIndianMobileNumber(phoneNumber);
     return withAuthFallback(
@@ -1712,6 +1731,7 @@ export const api = {
   createStaff: (staffData: {
     name: string;
     phone_number: string;
+    email?: string;
     bio?: string;
     photo_url?: string | null;
     specialties?: string[];
@@ -1725,6 +1745,7 @@ export const api = {
           body: JSON.stringify({
             name: staffData.name.trim(),
             phone_number: normalizedPhone,
+            email: staffData.email?.trim() || null,
             bio: staffData.bio?.trim() || null,
             photo_url: staffData.photo_url || null,
           }),

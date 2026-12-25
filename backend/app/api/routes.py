@@ -1,12 +1,14 @@
 from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
+from app.core.config import get_settings
+from app.core.google_auth import verify_google_id_token
 from app.core.security import create_access_token, hash_pin, require_roles, verify_pin
 from app.db.session import get_db
 from app.models.entities import Appointment, Service, ShopSettingsModel, StaffProfile, StaffSchedule, User
@@ -20,6 +22,7 @@ from app.schemas.api import (
     CustomerCancelRequest,
     DailyScheduleResponse,
     DeviceBookingsLookup,
+    GoogleLoginRequest,
     LunchBreakSchema,
     ManualBusyCreate,
     ServiceCreate,
@@ -145,9 +148,7 @@ async def set_shop_close_time(
     if not is_open or opened_at is None:
         raise HTTPException(status_code=400, detail="Open the shop first before setting a closing time.")
     if payload.planned_close_time:
-        planned = parse_planned_close_hhmm(opened_at, payload.planned_close_time)
-        if planned <= datetime.now(timezone.utc):
-            raise HTTPException(status_code=400, detail="Closing time must be in the future.")
+        planned = parse_planned_close_hhmm(datetime.now(timezone.utc), payload.planned_close_time)
         settings.planned_close_at = planned
     else:
         settings.planned_close_at = None
@@ -194,7 +195,9 @@ async def get_availability(
 
 @router.post("/appointments/book", response_model=AppointmentRead, status_code=201)
 async def book_appointment(
-    payload: BookingCreate, db: AsyncSession = Depends(get_db)
+    payload: BookingCreate,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
 ) -> Appointment:
     await expire_stale_pending_appointments(db)
     shop_settings = await get_or_create_shop_settings(db)
@@ -310,14 +313,18 @@ async def book_appointment(
         raise
 
     appointment = await _load_appointment(db, appointment.id)
-    await notification_service.dispatch_staff_request(appointment)
+    background_tasks.add_task(notification_service.safe_dispatch_staff_request, appointment)
     return appointment
 
 
 @router.post("/appointments/actions/{token}/accept", response_model=ActionResponse)
-async def accept_appointment(token: str, db: AsyncSession = Depends(get_db)) -> ActionResponse:
+async def accept_appointment(
+    token: str,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+) -> ActionResponse:
     appointment = await _apply_token_action(db, token, AppointmentStatus.CONFIRMED)
-    await notification_service.dispatch_customer_update(appointment)
+    background_tasks.add_task(notification_service.safe_dispatch_customer_update, appointment)
     return ActionResponse(
         appointment_id=appointment.id,
         status=appointment.status,
@@ -326,9 +333,13 @@ async def accept_appointment(token: str, db: AsyncSession = Depends(get_db)) -> 
 
 
 @router.post("/appointments/actions/{token}/decline", response_model=ActionResponse)
-async def decline_appointment(token: str, db: AsyncSession = Depends(get_db)) -> ActionResponse:
+async def decline_appointment(
+    token: str,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+) -> ActionResponse:
     appointment = await _apply_token_action(db, token, AppointmentStatus.DECLINED)
-    await notification_service.dispatch_customer_update(appointment)
+    background_tasks.add_task(notification_service.safe_dispatch_customer_update, appointment)
     return ActionResponse(
         appointment_id=appointment.id,
         status=appointment.status,
@@ -403,7 +414,7 @@ async def update_appointment_status(
     if appointment.status == AppointmentStatus.CANCELLED and payload.status == AppointmentStatus.CONFIRMED:
         raise HTTPException(
             status_code=400,
-            detail="Booking request was auto-cancelled (not accepted within 5 minutes).",
+            detail="Booking request was auto-cancelled (not accepted within 10 minutes).",
         )
 
     # Staff can only update their own appointments
@@ -607,9 +618,12 @@ async def create_staff_member(
 
         # Reactivate previously removed barber with fresh PIN setup
         existing_user.name = payload.name.strip()
+        if payload.email:
+            existing_user.email = payload.email
         existing_user.pin_hash = None
         existing_user.pin_failed_attempts = 0
         existing_user.pin_locked_until = None
+        existing_user.token_version += 1
         profile = existing_user.staff_profile
         if profile is None:
             profile = StaffProfile(
@@ -629,6 +643,7 @@ async def create_staff_member(
         user = User(
             name=payload.name.strip(),
             phone_number=payload.phone_number,
+            email=payload.email,
             role=UserRole.STAFF,
             pin_hash=None,
         )
@@ -686,6 +701,7 @@ async def remove_staff_member(
         raise HTTPException(status_code=404, detail="Barber not found")
     profile.is_active = False
     profile.user.pin_hash = None
+    profile.user.token_version += 1
     await db.commit()
 
 
@@ -817,8 +833,12 @@ async def pin_setup(payload: PINSetup, db: AsyncSession = Depends(get_db)) -> To
     user.pin_hash = hash_pin(payload.pin)
     user.pin_failed_attempts = 0
     user.pin_locked_until = None
+    user.token_version += 1
     await db.commit()
-    return TokenResponse(access_token=create_access_token(user.id, user.role), user=user)
+    return TokenResponse(
+        access_token=create_access_token(user.id, user.role, user.token_version),
+        user=user,
+    )
 
 
 @router.post("/auth/pin/login", response_model=TokenResponse)
@@ -844,7 +864,84 @@ async def pin_login(payload: PINLogin, db: AsyncSession = Depends(get_db)) -> To
     user.pin_failed_attempts = 0
     user.pin_locked_until = None
     await db.commit()
-    return TokenResponse(access_token=create_access_token(user.id, user.role), user=user)
+    return TokenResponse(
+        access_token=create_access_token(user.id, user.role, user.token_version),
+        user=user,
+    )
+
+
+@router.post("/auth/google", response_model=TokenResponse)
+async def google_login(
+    payload: GoogleLoginRequest,
+    db: AsyncSession = Depends(get_db),
+) -> TokenResponse:
+    claims = await verify_google_id_token(payload.credential)
+    google_sub = str(claims["sub"])
+    email = str(claims["email"]).strip().lower()
+    display_name = str(claims.get("name") or email.split("@")[0]).strip()[:160]
+    settings = get_settings()
+
+    user = await db.scalar(
+        select(User)
+        .options(selectinload(User.staff_profile))
+        .where(User.google_sub == google_sub)
+    )
+    if user is None:
+        user = await db.scalar(
+            select(User)
+            .options(selectinload(User.staff_profile))
+            .where(User.email == email)
+        )
+    if (
+        user is None
+        and settings.admin_google_email
+        and email == settings.admin_google_email.strip().lower()
+    ):
+        user = await db.scalar(
+            select(User)
+            .options(selectinload(User.staff_profile))
+            .where(User.role == UserRole.ADMIN)
+            .limit(1)
+        )
+
+    if user is not None:
+        if user.role == UserRole.STAFF and (
+            user.staff_profile is None or not user.staff_profile.is_active
+        ):
+            raise HTTPException(
+                status_code=403, detail="This barber account has been deactivated"
+            )
+        user.google_sub = google_sub
+        if not user.email:
+            user.email = email
+        if not user.name:
+            user.name = display_name
+        await db.commit()
+    else:
+        user = User(
+            name=display_name,
+            phone_number=f"google-{uuid4().hex[:16]}",
+            email=email,
+            google_sub=google_sub,
+            role=UserRole.CUSTOMER,
+        )
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+
+    return TokenResponse(
+        access_token=create_access_token(user.id, user.role, user.token_version),
+        user=user,
+    )
+
+
+@router.post("/auth/logout", status_code=204)
+async def logout(
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF, UserRole.CUSTOMER)),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    current_user.token_version += 1
+    await db.commit()
 
 
 async def _apply_token_action(

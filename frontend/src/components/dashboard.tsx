@@ -105,6 +105,7 @@ export function Dashboard() {
   const [showManageBarbers, setShowManageBarbers] = useState(false);
   const [newBarberName, setNewBarberName] = useState("");
   const [newBarberPhone, setNewBarberPhone] = useState("");
+  const [newBarberEmail, setNewBarberEmail] = useState("");
   const [newBarberBio, setNewBarberBio] = useState("");
   const [newBarberPhoto, setNewBarberPhoto] = useState<string | null>(null);
   const [barberSaving, setBarberSaving] = useState(false);
@@ -1791,11 +1792,13 @@ export function Dashboard() {
                     await api.createStaff({
                       name: newBarberName.trim(),
                       phone_number: newBarberPhone.trim(),
+                      email: newBarberEmail.trim() || undefined,
                       bio: newBarberBio.trim() || undefined,
                       photo_url: newBarberPhoto,
                     });
                     setNewBarberName("");
                     setNewBarberPhone("");
+                    setNewBarberEmail("");
                     setNewBarberBio("");
                     setNewBarberPhoto(null);
                     await queryClient.invalidateQueries({ queryKey: ["staff"] });
@@ -1838,6 +1841,16 @@ export function Dashboard() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                  <div>
+                    <Label className="text-xs text-zinc-300 block mb-1.5">Google Email (optional, for Google Sign-In)</Label>
+                    <Input
+                      type="email"
+                      value={newBarberEmail}
+                      onChange={(e) => setNewBarberEmail(e.target.value)}
+                      placeholder="barber@gmail.com"
+                      className="bg-zinc-900 border-zinc-800 text-zinc-100 text-sm"
+                    />
+                  </div>
                   <div>
                     <Label className="text-xs text-zinc-300 block mb-1.5">Short Bio (optional)</Label>
                     <Input

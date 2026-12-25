@@ -30,6 +30,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { GoogleSignInButton } from "@/components/google-sign-in-button";
 
 export function CustomerPortal() {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -161,6 +162,29 @@ export function CustomerPortal() {
           </Link>
         </div>
       </div>
+
+      {!user && (
+        <Card className="border-zinc-800 bg-zinc-900/60">
+          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-bold text-zinc-100">Optional: Sign in with Google</p>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Link your bookings to your Google account so you can check them from any device.
+              </p>
+            </div>
+            <div className="shrink-0">
+              <GoogleSignInButton
+                onSuccess={(signedIn) => {
+                  setUser(signedIn);
+                  setActionNotice(`Signed in as ${signedIn.email ?? signedIn.name}.`);
+                  void loadCustomerData();
+                }}
+                onError={(msg) => setActionNotice(msg)}
+              />
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {actionNotice && (
         <div className="p-4 rounded-xl bg-orange-500/15 border border-orange-500/30 text-orange-200 text-sm flex items-center justify-between animate-in fade-in duration-200">

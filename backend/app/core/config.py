@@ -1,7 +1,7 @@
 from functools import lru_cache
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from pydantic import AnyHttpUrl, Field, field_validator
+from pydantic import AnyHttpUrl, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     )
     jwt_secret_key: str = "dev-secret-change-me"
     jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 60 * 24 * 30
+    access_token_expire_minutes: int = 60 * 24
     public_api_base_url: AnyHttpUrl | str = "http://localhost:8000"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     notifications_enabled: bool = False
@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     whatsapp_phone_number_id: str | None = None
     initial_admin_pin: str | None = None
     initial_staff_pin: str | None = None
+    google_client_id: str | None = None
+    admin_google_email: str | None = None
 
     @field_validator("database_url")
     @classmethod
@@ -47,6 +49,20 @@ class Settings(BaseSettings):
                     params.append((key, val))
             url = urlunparse(parsed._replace(query=urlencode(params)))
         return url
+
+    @model_validator(mode="after")
+    def validate_production_secret(self) -> "Settings":
+        if self.environment.lower() != "development":
+            insecure = {
+                "",
+                "dev-secret-change-me",
+                "replace-with-a-long-random-secret",
+            }
+            if self.jwt_secret_key.strip() in insecure or len(self.jwt_secret_key.strip()) < 32:
+                raise ValueError(
+                    "JWT_SECRET_KEY must be set to a random secret of at least 32 characters outside development."
+                )
+        return self
 
 
 @lru_cache
