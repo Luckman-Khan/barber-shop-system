@@ -9,7 +9,7 @@ from sqlalchemy import text
 from app.api.routes import router
 from app.core.config import get_settings
 from app.core.events import event_hub
-from app.db.seed import ensure_beard_services
+from app.db.seed import ensure_beard_services, ensure_hairstyle_images
 from app.db.session import AsyncSessionLocal, engine
 from app.services.availability import expire_stale_pending_appointments
 
@@ -78,6 +78,7 @@ async def lifespan(_: FastAPI):
             )
         )
     async with AsyncSessionLocal() as session:
+        await ensure_hairstyle_images(session)
         await ensure_beard_services(session)
 
     expiry_task = asyncio.create_task(_pending_expiry_loop(60))

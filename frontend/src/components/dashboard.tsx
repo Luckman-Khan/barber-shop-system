@@ -55,6 +55,7 @@ import {
   getAppointmentTitle,
   getAvailableDateOptions,
   getAuthUser,
+  getServiceImageUrl,
   hasBeenReminded,
   logoutUser,
   loadCustomStaff,
@@ -75,6 +76,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { TimePicker12h } from "@/components/ui/time-picker-12h";
+import { BarberAvatar } from "@/components/ui/barber-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -638,9 +640,14 @@ export function Dashboard() {
                       disabled={checkTogglePending}
                       onClick={async () => {
                         setCheckTogglePending(true);
+                        setCheckToggleError(null);
                         try {
                           await api.checkOutStaff(currentStaffProfile.id);
                           await queryClient.invalidateQueries({ queryKey: ["staff"] });
+                        } catch (err) {
+                          setCheckToggleError(
+                            err instanceof Error ? err.message : "Could not check out.",
+                          );
                         } finally {
                           setCheckTogglePending(false);
                         }
@@ -914,8 +921,15 @@ export function Dashboard() {
           </div>
         )}
         {!isOwner && checkToggleError && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs">
-            {checkToggleError}
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs flex items-center justify-between gap-2">
+            <span>{checkToggleError}</span>
+            <button
+              type="button"
+              onClick={() => setCheckToggleError(null)}
+              className="text-rose-300/70 hover:text-white shrink-0"
+            >
+              Dismiss
+            </button>
           </div>
         )}
         {!isOwner && isShopOpen && currentStaffProfile && !currentStaffProfile.is_available_today && (
@@ -1061,17 +1075,11 @@ export function Dashboard() {
                       <tr key={item.staff.id} className="hover:bg-zinc-800/30 transition-colors">
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-2.5">
-                            {item.staff.photo_url ? (
-                              <img
-                                src={item.staff.photo_url}
-                                alt={item.staff.user.name}
-                                className="h-7 w-7 rounded-full object-cover border border-zinc-700 shrink-0"
-                              />
-                            ) : (
-                              <div className="h-7 w-7 rounded-full bg-gradient-to-tr from-[#FF5722] to-amber-600 flex items-center justify-center font-bold text-white text-[11px] shrink-0">
-                                {item.staff.user.name.charAt(0)}
-                              </div>
-                            )}
+                            <BarberAvatar
+                              src={item.staff.photo_url}
+                              alt={item.staff.user.name}
+                              size="sm"
+                            />
                             <div className="font-bold text-zinc-100">{item.staff.user.name}</div>
                           </div>
                         </td>
@@ -1315,17 +1323,11 @@ export function Dashboard() {
                   <CardContent className="p-4 sm:p-5 space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        {timeline.staff.photo_url ? (
-                          <img
-                            src={timeline.staff.photo_url}
-                            alt={timeline.staff.user.name}
-                            className="h-8 w-8 rounded-lg object-cover border border-zinc-700 shrink-0"
-                          />
-                        ) : (
-                          <div className="h-8 w-8 rounded-lg bg-gradient-to-tr from-[#FF5722] to-orange-700 flex items-center justify-center font-bold text-white text-xs shrink-0">
-                            {timeline.staff.user.name.charAt(0)}
-                          </div>
-                        )}
+                        <BarberAvatar
+                          src={timeline.staff.photo_url}
+                          alt={timeline.staff.user.name}
+                          size="sm"
+                        />
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-sm text-zinc-100">{timeline.staff.user.name}</span>
                           {!isCheckedIn && (
@@ -1434,17 +1436,24 @@ export function Dashboard() {
                     <CardContent className="p-4 sm:p-5">
                       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                         <div className="flex items-start gap-4">
-                          {appt.service.image_url && (
-                            <div className="relative aspect-[3/4] w-14 rounded-xl overflow-hidden border border-zinc-700 shrink-0 hidden sm:block bg-zinc-950">
-                              <Image
-                                src={appt.service.image_url}
-                                alt={appt.service.name}
-                                fill
-                                unoptimized
-                                className="object-cover object-center"
-                              />
-                            </div>
-                          )}
+                          {(() => {
+                            const imgUrl = getServiceImageUrl(appt.service);
+                            return imgUrl ? (
+                              <div className="relative aspect-[3/4] w-14 rounded-xl overflow-hidden border border-zinc-700 shrink-0 hidden sm:block bg-zinc-950">
+                                <Image
+                                  src={imgUrl}
+                                  alt={appt.service.name}
+                                  fill
+                                  unoptimized
+                                  className="object-cover object-center"
+                                />
+                              </div>
+                            ) : (
+                              <div className="aspect-[3/4] w-14 rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-600 shrink-0 hidden sm:flex items-center justify-center">
+                                <Scissors className="h-5 w-5" />
+                              </div>
+                            );
+                          })()}
 
                           <div className="space-y-2">
                             <div className="flex flex-wrap items-center gap-2.5">
@@ -2085,17 +2094,11 @@ export function Dashboard() {
                       className="flex items-center justify-between gap-3 p-3 rounded-xl bg-zinc-950/50 border border-zinc-800"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        {barber.photo_url ? (
-                          <img
-                            src={barber.photo_url}
-                            alt={barber.user.name}
-                            className="h-10 w-10 rounded-xl object-cover border border-zinc-700 shrink-0"
-                          />
-                        ) : (
-                          <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-[#FF5722] to-orange-700 flex items-center justify-center font-bold text-white text-sm shrink-0">
-                            {barber.user.name.charAt(0)}
-                          </div>
-                        )}
+                        <BarberAvatar
+                          src={barber.photo_url}
+                          alt={barber.user.name}
+                          size="md"
+                        />
                         <div className="min-w-0">
                           <p className="text-sm font-bold text-zinc-100 truncate">{barber.user.name}</p>
                           <p className="text-xs font-mono text-zinc-400">{barber.user.phone_number}</p>

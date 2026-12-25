@@ -432,6 +432,15 @@ export function isBeardService(service: Service): boolean {
   return (service.category ?? "").trim().toLowerCase() === "beard";
 }
 
+export function getServiceImageUrl(service?: Service | null): string | null {
+  if (!service) return null;
+  if (service.image_url) return service.image_url;
+  const match = mockServices.find(
+    (ms) => ms.id === service.id || ms.name.toLowerCase() === service.name.toLowerCase(),
+  );
+  return match?.image_url ?? null;
+}
+
 export function getAppointmentServices(appt: Appointment): Service[] {
   if (appt.services && appt.services.length > 0) {
     return appt.services;

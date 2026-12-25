@@ -42,6 +42,7 @@ import {
   getAvailableDateOptions,
   getLastCustomerPhone,
   getRestoredActiveBooking,
+  getServiceImageUrl,
   hasBeenReminded,
   isBeardService,
   isCustomerMode,
@@ -61,6 +62,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
+import { BarberAvatar } from "@/components/ui/barber-avatar";
 
 const steps = [
   { label: "Services", icon: Scissors },
@@ -939,17 +941,11 @@ export function CustomerBooking() {
                     }`}
                   >
                     <div className="flex items-start gap-3.5">
-                      {item.photo_url ? (
-                        <img
-                          src={item.photo_url}
-                          alt={item.user.name}
-                          className="h-12 w-12 rounded-xl object-cover border border-zinc-700 shadow-md shrink-0"
-                        />
-                      ) : (
-                        <div className="h-12 w-12 rounded-xl bg-gradient-to-tr from-[#FF5722] to-orange-700 flex items-center justify-center font-bold text-white shadow-md shrink-0">
-                          {item.user.name.charAt(0)}
-                        </div>
-                      )}
+                      <BarberAvatar
+                        src={item.photo_url}
+                        alt={item.user.name}
+                        size="lg"
+                      />
                       <div>
                         <span className="font-bold text-base text-zinc-100 group-hover:text-orange-400 transition-colors block">
                           {item.user.name}
@@ -1096,11 +1092,11 @@ export function CustomerBooking() {
                     <div className="h-16 w-16 rounded-xl bg-violet-500/20 border border-violet-500/40 flex items-center justify-center text-violet-400 shrink-0">
                       <MessageSquare className="h-7 w-7" />
                     </div>
-                  ) : service?.image_url ? (
+                  ) : getServiceImageUrl(service) ? (
                     <div className="relative h-16 w-16 rounded-xl overflow-hidden border border-zinc-700 shrink-0">
                       <Image
-                        src={service.image_url}
-                        alt={service.name}
+                        src={getServiceImageUrl(service)!}
+                        alt={service?.name ?? "Service"}
                         fill
                         unoptimized
                         className="object-cover"
@@ -1275,10 +1271,10 @@ export function CustomerBooking() {
                   <div className="h-14 w-14 rounded-lg bg-violet-500/20 border border-violet-500/40 flex items-center justify-center text-violet-400 shrink-0">
                     <MessageSquare className="h-6 w-6" />
                   </div>
-                ) : appointment.service.image_url ? (
+                ) : getServiceImageUrl(appointment.service) ? (
                   <div className="relative h-14 w-14 rounded-lg overflow-hidden border border-zinc-700 shrink-0">
                     <Image
-                      src={appointment.service.image_url}
+                      src={getServiceImageUrl(appointment.service)!}
                       alt={appointment.service.name}
                       fill
                       unoptimized

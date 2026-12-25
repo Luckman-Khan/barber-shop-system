@@ -31,6 +31,37 @@ SERVICES = [
 ]
 
 
+HAIRSTYLE_IMAGES = {
+    "Korean Layered Flow": "/hairstyles/Korean_layered_flow.jpg",
+    "High Skin Fade": "/hairstyles/high_skin_fade.png",
+    "Low Fade with Fringes": "/hairstyles/LowFade_fringes.jpg",
+    "Classic Low Taper": "/hairstyles/Low_taper.jpg",
+    "Modern Spiky Texture": "/hairstyles/spiky.png",
+    "Executive Pompadour": "/hairstyles/pompadour.png",
+    "Messy Textured Quiff": "/hairstyles/messy_quiff.png",
+    "Textured French Crop": "/hairstyles/textured_crop.jpg",
+    "Modern Curly Mullet": "/hairstyles/curly_mullet.jpg",
+    "Trendy Wolf Cut": "/hairstyles/wolf.jpg",
+    "Precision Buzz & Lineup": "/hairstyles/buzz.png",
+    "Shaggy Layered Waves": "/hairstyles/shaggy.png",
+    "Low Fade High Top": "/hairstyles/lowFade_highTop.jpg",
+    "Classic Mullet Flow": "/hairstyles/mullet.jpg",
+    "Volume Brush-Up Quiff": "/hairstyles/quiff.png",
+    "Taper Fade with Messy Top": "/hairstyles/taperFade_messy.jpg",
+}
+
+
+async def ensure_hairstyle_images(session) -> None:
+    services = (await session.scalars(select(Service))).all()
+    changed = False
+    for svc in services:
+        if not svc.image_url and svc.name in HAIRSTYLE_IMAGES:
+            svc.image_url = HAIRSTYLE_IMAGES[svc.name]
+            changed = True
+    if changed:
+        await session.commit()
+
+
 BEARD_SERVICES = [
     ("Short Stubble", 15, "100.00", "Clean, even short stubble trim with crisp neckline and cheek line detailing.", "/beards/short_stubble.png"),
     ("Goatee / Circle Beard", 20, "120.00", "Classic sculpted goatee and connected mustache with sharp razor edging.", "/beards/goatee.jpg"),
@@ -88,11 +119,18 @@ async def seed() -> None:
     async with AsyncSessionLocal() as session:
         existing_service = await session.scalar(select(Service).limit(1))
         if existing_service is not None:
+            await ensure_hairstyle_images(session)
             await ensure_beard_services(session)
             return
 
         services = [
-            Service(name=name, duration_minutes=duration, price=price, description=description)
+            Service(
+                name=name,
+                duration_minutes=duration,
+                price=price,
+                description=description,
+                image_url=HAIRSTYLE_IMAGES.get(name),
+            )
             for name, duration, price, description in SERVICES
         ]
         services.extend(

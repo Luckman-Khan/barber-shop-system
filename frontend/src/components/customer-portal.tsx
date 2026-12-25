@@ -13,6 +13,7 @@ import {
   Sparkles,
   ArrowRight,
   RefreshCw,
+  Scissors,
 } from "lucide-react";
 import {
   api,
@@ -25,6 +26,7 @@ import {
   getAppointmentTitle,
   getAuthUser,
   getLastCustomerPhone,
+  getServiceImageUrl,
   type Staff,
 } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
@@ -226,17 +228,24 @@ export function CustomerPortal() {
               <CardContent className="p-5">
                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                   <div className="flex items-start gap-4">
-                    {appt.service.image_url && (
-                      <div className="relative aspect-[3/4] w-14 rounded-xl overflow-hidden border border-zinc-700 shrink-0 hidden sm:block bg-zinc-950">
-                        <Image
-                          src={appt.service.image_url}
-                          alt={appt.service.name}
-                          fill
-                          unoptimized
-                          className="object-cover object-center"
-                        />
-                      </div>
-                    )}
+                    {(() => {
+                      const imgUrl = getServiceImageUrl(appt.service);
+                      return imgUrl ? (
+                        <div className="relative aspect-[3/4] w-14 rounded-xl overflow-hidden border border-zinc-700 shrink-0 hidden sm:block bg-zinc-950">
+                          <Image
+                            src={imgUrl}
+                            alt={appt.service.name}
+                            fill
+                            unoptimized
+                            className="object-cover object-center"
+                          />
+                        </div>
+                      ) : (
+                        <div className="aspect-[3/4] w-14 rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-600 shrink-0 hidden sm:flex items-center justify-center">
+                          <Scissors className="h-5 w-5" />
+                        </div>
+                      );
+                    })()}
 
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center gap-2.5">
