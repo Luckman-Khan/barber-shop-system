@@ -1352,27 +1352,40 @@ export function calculateStaffTimelineFromAppointments(
   // (e.g. 7:50 PM - 8:20 PM instead of snapping them onto a fixed 7:30 / 8:00 grid).
   const slots: TimelineSlot[] = buildAppointmentOnlySlots(blockingAppointments);
 
-  // Generate dynamic future open slots from current IST time rounded up to the next 5-min mark,
-  // stepping by `stepMs` (default 30 min) to match the customer booking screen.
+  // Generate dynamic future open slots inside each FREE gap between bookings
+  // so no valid gap (e.g. between 6:15–7:50 or 7:50–9:05) gets skipped when a later slot is booked.
   const nowIST = new Date(nowMs + istOffsetMs);
   const remMin = nowIST.getUTCMinutes() % 5;
   const addMin = remMin !== 0 ? 5 - remMin : 5;
-  let cursorMs = nowMs - (nowMs % 60_000) + addMin * 60_000;
-  if (cursorMs < windowStartMs) {
-    cursorMs = windowStartMs;
+  const startFromMs = Math.max(nowMs - (nowMs % 60_000) + addMin * 60_000, windowStartMs);
+
+  const busyIntervals = blockingAppointments
+    .map((appt) => ({
+      start: new Date(appt.start_time).getTime(),
+      end: new Date(appt.end_time).getTime(),
+    }))
+    .filter((b) => b.end > startFromMs && b.start < windowEndMs)
+    .sort((a, b) => a.start - b.start);
+
+  const freeGaps: { start: number; end: number }[] = [];
+  let gapCursor = startFromMs;
+  for (const busy of busyIntervals) {
+    if (busy.start > gapCursor) {
+      freeGaps.push({ start: gapCursor, end: Math.min(busy.start, windowEndMs) });
+    }
+    if (busy.end > gapCursor) {
+      gapCursor = busy.end;
+    }
+  }
+  if (gapCursor < windowEndMs) {
+    freeGaps.push({ start: gapCursor, end: windowEndMs });
   }
 
-  while (cursorMs + stepMs <= windowEndMs) {
-    const slotStartMs = cursorMs;
-    const slotEndMs = cursorMs + stepMs;
-
-    const overlapsBooking = blockingAppointments.some((appt) => {
-      const aStartMs = new Date(appt.start_time).getTime();
-      const aEndMs = new Date(appt.end_time).getTime();
-      return slotStartMs < aEndMs && slotEndMs > aStartMs;
-    });
-
-    if (!overlapsBooking) {
+  for (const gap of freeGaps) {
+    let cursorMs = gap.start;
+    while (cursorMs + stepMs <= gap.end) {
+      const slotStartMs = cursorMs;
+      const slotEndMs = cursorMs + stepMs;
       const slotStartIST = new Date(slotStartMs + istOffsetMs);
       const slotEndIST = new Date(slotEndMs + istOffsetMs);
       const slotStartMin = slotStartIST.getUTCHours() * 60 + slotStartIST.getUTCMinutes();
@@ -1384,9 +1397,8 @@ export function calculateStaffTimelineFromAppointments(
         end_time: new Date(slotEndMs).toISOString(),
         status: isLunch ? "break" : "available",
       });
+      cursorMs += stepMs;
     }
-
-    cursorMs += stepMs;
   }
 
   slots.sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
