@@ -29,6 +29,7 @@ export const metadata: Metadata = {
   },
 };
 
+import Link from "next/link";
 import { AppHeader } from "@/components/app-header";
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -41,6 +42,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <Providers>
           <AppHeader />
           <div className="flex-1">{children}</div>
+          <footer className="border-t border-zinc-800/80 bg-[#0d1117] px-4 py-5 text-center text-xs text-zinc-500">
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-4">
+              <span>© {new Date().getFullYear()} Blade &amp; Chair</span>
+              <Link href="/privacy" className="hover:text-orange-400 transition-colors">
+                Privacy Policy
+              </Link>
+              <Link href="/terms" className="hover:text-orange-400 transition-colors">
+                Terms of Service
+              </Link>
+            </div>
+          </footer>
         </Providers>
       </body>
     </html>
