@@ -86,3 +86,15 @@ def test_build_staff_timeline_slots_preserves_gaps_and_buffer() -> None:
     assert after_booked
     assert after_booked[0][0] >= appt1.end_time + timedelta(minutes=5)
 
+    # Past unbooked gap between 10:00 and 11:00 must emit a "past" slot
+    past_now_utc = combine_ist(today, time(12, 0))
+    slots_later = build_staff_timeline_slots(
+        target_date=today,
+        shop_settings=settings,
+        appointments=[appt1],
+        now_utc=past_now_utc,
+    )
+    past_slots = [s for s in slots_later if s[2] == "past"]
+    assert past_slots
+    assert past_slots[0][0] == opened
+

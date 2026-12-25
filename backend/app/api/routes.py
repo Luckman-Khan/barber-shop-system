@@ -5,12 +5,14 @@ import secrets
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from sqlalchemy import select
+from fastapi.responses import StreamingResponse
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
+from app.core.events import event_hub
 from app.core.google_auth import verify_google_id_token
 from app.core.rate_limit import rate_limit, rate_limiter
 from app.core.security import create_access_token, hash_pin, require_roles, verify_pin
@@ -108,6 +110,19 @@ def _serialize_shop_settings(settings: ShopSettingsModel) -> ShopSettingsSchema:
     )
 
 
+@router.get("/events/stream")
+async def stream_events() -> StreamingResponse:
+    return StreamingResponse(
+        event_hub.subscribe(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @router.get("/settings", response_model=ShopSettingsSchema)
 async def get_shop_settings(db: AsyncSession = Depends(get_db)) -> ShopSettingsSchema:
     settings = await get_or_create_shop_settings(db)
@@ -133,6 +148,7 @@ async def update_shop_settings(
     settings.buffer_minutes = payload.buffer_minutes
     settings.pending_expiry_minutes = payload.pending_expiry_minutes
     await db.commit()
+    await event_hub.publish("shop_status_changed")
     return _serialize_shop_settings(settings)
 
 
@@ -151,6 +167,7 @@ async def open_shop(
     else:
         settings.planned_close_at = None
     await db.commit()
+    await event_hub.publish("shop_status_changed")
     return _serialize_shop_settings(settings)
 
 
@@ -162,6 +179,7 @@ async def close_shop(
     settings = await get_or_create_shop_settings(db)
     settings.shop_closed_at = datetime.now(timezone.utc)
     await db.commit()
+    await event_hub.publish("shop_status_changed")
     return _serialize_shop_settings(settings)
 
 
@@ -181,6 +199,7 @@ async def set_shop_close_time(
     else:
         settings.planned_close_at = None
     await db.commit()
+    await event_hub.publish("shop_status_changed")
     return _serialize_shop_settings(settings)
 
 
@@ -358,6 +377,11 @@ async def book_appointment(
 
     appointment = await _load_appointment(db, appointment.id)
     background_tasks.add_task(notification_service.safe_dispatch_staff_request, appointment)
+    await event_hub.publish(
+        "booking_created",
+        staff_id=str(appointment.staff_id),
+        appointment_id=str(appointment.id),
+    )
     result = AppointmentRead.model_validate(appointment)
     result.customer_token = raw_cancel_token
     return result
@@ -371,6 +395,11 @@ async def accept_appointment(
 ) -> ActionResponse:
     appointment = await _apply_token_action(db, token, AppointmentStatus.CONFIRMED)
     background_tasks.add_task(notification_service.safe_dispatch_customer_update, appointment)
+    await event_hub.publish(
+        "booking_updated",
+        staff_id=str(appointment.staff_id),
+        appointment_id=str(appointment.id),
+    )
     return ActionResponse(
         appointment_id=appointment.id,
         status=appointment.status,
@@ -386,6 +415,11 @@ async def decline_appointment(
 ) -> ActionResponse:
     appointment = await _apply_token_action(db, token, AppointmentStatus.DECLINED)
     background_tasks.add_task(notification_service.safe_dispatch_customer_update, appointment)
+    await event_hub.publish(
+        "booking_updated",
+        staff_id=str(appointment.staff_id),
+        appointment_id=str(appointment.id),
+    )
     return ActionResponse(
         appointment_id=appointment.id,
         status=appointment.status,
@@ -538,7 +572,19 @@ async def update_appointment_status(
 
     appointment.status = payload.status
     appointment.action_token = None
+    if payload.status == AppointmentStatus.COMPLETED:
+        now_utc = datetime.now(timezone.utc)
+        start_utc = ensure_utc(appointment.start_time)
+        end_utc = ensure_utc(appointment.end_time)
+        if now_utc < end_utc:
+            # Free up remaining unused chair time while keeping a valid non-empty range
+            appointment.end_time = max(now_utc, start_utc + timedelta(minutes=1))
     await db.commit()
+    await event_hub.publish(
+        "booking_updated",
+        staff_id=str(appointment.staff_id),
+        appointment_id=str(appointment.id),
+    )
     return await _load_appointment(db, appointment_id)
 
 
@@ -607,6 +653,11 @@ async def set_manual_busy(
             status_code=409,
             detail="Another booking overlaps this walk-in window. Please choose a shorter duration.",
         ) from exc
+    await event_hub.publish(
+        "booking_created",
+        staff_id=str(appointment.staff_id),
+        appointment_id=str(appointment.id),
+    )
     return await _load_appointment(db, appointment.id)
 
 
@@ -678,6 +729,11 @@ async def cancel_customer_appointment(
     appointment.status = AppointmentStatus.CANCELLED
     appointment.action_token = None
     await db.commit()
+    await event_hub.publish(
+        "booking_updated",
+        staff_id=str(appointment.staff_id),
+        appointment_id=str(appointment.id),
+    )
     return await _load_appointment(db, appointment_id)
 
 
@@ -905,12 +961,14 @@ async def update_staff_member(
 
     await db.commit()
     await db.refresh(profile)
+    await event_hub.publish("staff_updated", staff_id=str(profile.id))
     return profile
 
 
 @router.delete("/admin/staff/{staff_id}", status_code=204)
 async def remove_staff_member(
     staff_id: UUID,
+    force: bool = Query(default=False, description="Cancel active bookings before deactivating barber"),
     _: User = Depends(require_roles(UserRole.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> None:
@@ -921,10 +979,45 @@ async def remove_staff_member(
     )
     if profile is None:
         raise HTTPException(status_code=404, detail="Barber not found")
+
+    active_count = int(
+        (
+            await db.scalar(
+                select(func.count(Appointment.id)).where(
+                    Appointment.staff_id == staff_id,
+                    Appointment.status.in_(
+                        (AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED)
+                    ),
+                )
+            )
+        )
+        or 0
+    )
+    if active_count > 0 and not force:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"This barber still has {active_count} active booking(s). "
+                "Complete or cancel them first, or remove with force=true to cancel them automatically."
+            ),
+        )
+    if active_count > 0 and force:
+        await db.execute(
+            update(Appointment)
+            .where(
+                Appointment.staff_id == staff_id,
+                Appointment.status.in_(
+                    (AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED)
+                ),
+            )
+            .values(status=AppointmentStatus.CANCELLED, action_token=None)
+        )
+
     profile.is_active = False
     profile.user.pin_hash = None
     profile.user.token_version += 1
     await db.commit()
+    await event_hub.publish("staff_updated", staff_id=str(profile.id))
 
 
 @router.post("/admin/staff/check-in", response_model=StaffRead)
@@ -962,6 +1055,7 @@ async def staff_check_in(
     profile.checked_out_date = None
     await db.commit()
     await db.refresh(profile)
+    await event_hub.publish("staff_updated", staff_id=str(profile.id))
     return profile
 
 
@@ -991,6 +1085,7 @@ async def staff_check_out(
     profile.checked_out_date = current_ist_date()
     await db.commit()
     await db.refresh(profile)
+    await event_hub.publish("staff_updated", staff_id=str(profile.id))
     return profile
 
 

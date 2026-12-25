@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
+import { QRCodeSVG } from "qrcode.react";
 
 import {
   CalendarDays,
@@ -2187,10 +2188,12 @@ export function Dashboard() {
                 </p>
                 <div className="mx-auto w-56 h-56 rounded-xl border border-zinc-200 p-2 bg-white flex items-center justify-center">
                   {qrBookingUrl ? (
-                    <img
-                      src={`https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=8&data=${encodeURIComponent(qrBookingUrl)}`}
-                      alt="Shop booking QR code"
-                      className="w-full h-full object-contain"
+                    <QRCodeSVG
+                      value={qrBookingUrl}
+                      size={224}
+                      level="M"
+                      includeMargin
+                      className="w-full h-full"
                     />
                   ) : null}
                 </div>

@@ -12,9 +12,9 @@ import {
 } from "lucide-react";
 import {
   api,
+  CONSULTATION_SERVICE,
   formatTime,
   getAvailableDateOptions,
-  loadCustomStaff,
   Staff,
   StaffTimeline,
   TimelineSlot,
@@ -40,26 +40,45 @@ export function StaffAvailabilityChart({
     () => initialSelectedDate || dateOptions[0].date
   );
   const [filterStaffId, setFilterStaffId] = useState<string>(selectedStaffId || "ALL");
-  const [timelines, setTimelines] = useState<StaffTimeline[]>(() =>
-    api.allStaffTimelines(initialSelectedDate || dateOptions[0].date, 30)
-  );
+  const [staffMembers, setStaffMembers] = useState<Staff[]>([]);
+  const [timelines, setTimelines] = useState<StaffTimeline[]>([]);
   const [selectedSlotInfo, setSelectedSlotInfo] = useState<{
     staff: Staff;
     slot: TimelineSlot;
   } | null>(null);
 
-  const loadTimelines = useCallback(() => {
-    const data = api.allStaffTimelines(activeDate, 30);
-    setTimelines(data);
+  const loadTimelines = useCallback(async () => {
+    try {
+      const liveStaff = await api.staff();
+      setStaffMembers(liveStaff);
+      const liveTimelines = await Promise.all(
+        liveStaff.map(async (staff) => {
+          const openSlots = await api.availability(staff.id, CONSULTATION_SERVICE.id, activeDate);
+          return {
+            staff,
+            date: activeDate,
+            slots: openSlots.map((s) => ({
+              start_time: s.start_time,
+              end_time: s.end_time,
+              status: "available" as const,
+            })),
+          };
+        }),
+      );
+      setTimelines(liveTimelines);
+    } catch {
+      setTimelines([]);
+    }
   }, [activeDate]);
 
   useEffect(() => {
+    void loadTimelines();
     const handleDataUpdate = () => {
-      loadTimelines();
+      void loadTimelines();
     };
 
     window.addEventListener("barber_data_updated", handleDataUpdate);
-    const interval = setInterval(loadTimelines, 10000); // refresh periodically for IST past-slot transitions
+    const interval = setInterval(() => void loadTimelines(), 30000);
 
     return () => {
       window.removeEventListener("barber_data_updated", handleDataUpdate);
@@ -223,7 +242,7 @@ export function StaffAvailabilityChart({
         >
           All Barbers ({timelines.length})
         </Button>
-        {loadCustomStaff().map((staff) => (
+        {staffMembers.map((staff) => (
           <Button
             key={staff.id}
             variant={filterStaffId === staff.id ? "default" : "outline"}

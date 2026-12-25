@@ -631,9 +631,9 @@ export function getAvailableDateOptions(): { date: string; label: string; dayNam
 
 function todayAt(hour: number, minute = 0) {
   const todayStr = getISTDateString();
-  const date = new Date(`${todayStr}T00:00:00+05:30`);
-  date.setHours(hour, minute, 0, 0);
-  return date.toISOString();
+  const h = String(hour).padStart(2, "0");
+  const m = String(minute).padStart(2, "0");
+  return new Date(`${todayStr}T${h}:${m}:00+05:30`).toISOString();
 }
 
 export const initialMockAppointments: Appointment[] = [
@@ -1895,10 +1895,11 @@ export const api = {
       }),
     ),
 
-  deleteStaff: (id: string): Promise<void> =>
+  deleteStaff: (id: string, force = false): Promise<void> =>
     withAuthFallback(
       async () => {
-        const response = await fetch(`${API_URL}/admin/staff/${id}`, {
+        const suffix = force ? "?force=true" : "";
+        const response = await fetch(`${API_URL}/admin/staff/${id}${suffix}`, {
           method: "DELETE",
           headers: {
             ...authHeaders(),
@@ -2170,10 +2171,21 @@ export const api = {
         if (index === -1) {
           throw new Error("Appointment not found");
         }
+        const now = new Date();
+        const existing = store[index];
+        let nextEndTime = existing.end_time;
+        if (status === "COMPLETED") {
+          const startMs = new Date(existing.start_time).getTime();
+          const endMs = new Date(existing.end_time).getTime();
+          if (now.getTime() < endMs) {
+            nextEndTime = new Date(Math.max(now.getTime(), startMs + 60_000)).toISOString();
+          }
+        }
         store[index] = {
-          ...store[index],
+          ...existing,
           status,
-          updated_at: new Date().toISOString(),
+          end_time: nextEndTime,
+          updated_at: now.toISOString(),
         };
         saveStore(store, { type: "APPOINTMENT_UPDATED", appointment: store[index] });
         return store[index];

@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from app.api.routes import router
 from app.core.config import get_settings
+from app.core.events import event_hub
 from app.db.seed import ensure_beard_services
 from app.db.session import AsyncSessionLocal, engine
 from app.services.availability import expire_stale_pending_appointments
@@ -23,6 +24,7 @@ async def _pending_expiry_loop(interval_seconds: int = 60) -> None:
                 expired = await expire_stale_pending_appointments(session)
                 if expired > 0:
                     await session.commit()
+                    await event_hub.publish("booking_updated")
                     logger.info("Auto-expired %d stale pending appointment(s).", expired)
         except Exception:
             logger.exception("Error in pending appointment expiry worker.")
