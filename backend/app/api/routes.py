@@ -33,6 +33,7 @@ from app.schemas.api import (
     ShopSettingsSchema,
     StaffCreate,
     StaffRead,
+    StaffUpdate,
     StaffScheduleCreate,
     StaffScheduleRead,
     TokenResponse,
@@ -684,6 +685,58 @@ async def create_staff_member(
     )
     assert loaded is not None
     return loaded
+
+
+@router.patch("/admin/staff/{staff_id}", response_model=StaffRead)
+async def update_staff_member(
+    staff_id: UUID,
+    payload: StaffUpdate,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> StaffProfile:
+    profile = await db.scalar(
+        select(StaffProfile)
+        .options(selectinload(StaffProfile.user), selectinload(StaffProfile.schedules))
+        .where(StaffProfile.id == staff_id, StaffProfile.is_active.is_(True))
+    )
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Barber not found")
+
+    if payload.name is not None:
+        profile.user.name = payload.name.strip()
+    if payload.phone_number is not None and payload.phone_number != profile.user.phone_number:
+        conflict = await db.scalar(
+            select(User.id).where(
+                User.phone_number == payload.phone_number,
+                User.id != profile.user.id,
+            )
+        )
+        if conflict is not None:
+            raise HTTPException(status_code=409, detail="Another account already uses this phone number.")
+        profile.user.phone_number = payload.phone_number
+    if "email" in payload.model_fields_set:
+        new_email = payload.email
+        if new_email != profile.user.email:
+            if new_email is not None:
+                conflict = await db.scalar(
+                    select(User.id).where(
+                        User.email == new_email,
+                        User.id != profile.user.id,
+                    )
+                )
+                if conflict is not None:
+                    raise HTTPException(status_code=409, detail="Another account already uses this Google email.")
+            profile.user.email = new_email
+            # Clear old Google link so only the newly linked email can sign in
+            profile.user.google_sub = None
+    if payload.bio is not None:
+        profile.bio = payload.bio.strip() or None
+    if "photo_url" in payload.model_fields_set:
+        profile.photo_url = payload.photo_url
+
+    await db.commit()
+    await db.refresh(profile)
+    return profile
 
 
 @router.delete("/admin/staff/{staff_id}", status_code=204)

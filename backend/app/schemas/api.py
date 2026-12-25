@@ -111,6 +111,29 @@ class StaffCreate(BaseModel):
         return cleaned or None
 
 
+class StaffUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    phone_number: str | None = Field(default=None, min_length=10, max_length=32)
+    email: str | None = Field(default=None, max_length=255)
+    bio: str | None = None
+    photo_url: str | None = None
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_indian_mobile_number(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_indian_mobile_number(value)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        return cleaned or None
+
+
 class AvailabilitySlot(BaseModel):
     start_time: datetime
     end_time: datetime

@@ -25,6 +25,7 @@ export type Staff = {
     id: string;
     name: string;
     phone_number: string;
+    email?: string | null;
     role: UserRole;
   };
   bio: string | null;
@@ -1771,24 +1772,46 @@ export const api = {
     );
   },
 
-  updateStaff: (id: string, updates: { name?: string; phone_number?: string; bio?: string; specialties?: string[] }): Staff => {
-    const staffList = loadCustomStaff();
-    const index = staffList.findIndex((s) => s.id === id);
-    if (index === -1) throw new Error("Staff not found");
-    const existing = staffList[index];
-    staffList[index] = {
-      ...existing,
-      user: {
-        ...existing.user,
-        name: updates.name ?? existing.user.name,
-        phone_number: updates.phone_number ?? existing.user.phone_number,
+  updateStaff: (
+    id: string,
+    updates: { name?: string; phone_number?: string; email?: string | null; bio?: string; specialties?: string[] },
+  ): Promise<Staff> =>
+    withAuthFallback(
+      () =>
+        fetchJson<Staff>(`/admin/staff/${id}`, {
+          method: "PATCH",
+          headers: authHeaders(),
+          body: JSON.stringify({
+            ...(updates.name !== undefined ? { name: updates.name.trim() } : {}),
+            ...(updates.phone_number !== undefined
+              ? { phone_number: normalizeIndianMobileNumber(updates.phone_number) }
+              : {}),
+            ...(updates.email !== undefined
+              ? { email: updates.email ? updates.email.trim().toLowerCase() : null }
+              : {}),
+            ...(updates.bio !== undefined ? { bio: updates.bio.trim() || null } : {}),
+          }),
+        }),
+      () => {
+        const staffList = loadCustomStaff();
+        const index = staffList.findIndex((s) => s.id === id);
+        if (index === -1) throw new Error("Staff not found");
+        const existing = staffList[index];
+        staffList[index] = {
+          ...existing,
+          user: {
+            ...existing.user,
+            name: updates.name ?? existing.user.name,
+            phone_number: updates.phone_number ?? existing.user.phone_number,
+            email: updates.email !== undefined ? updates.email : existing.user.email,
+          },
+          bio: updates.bio !== undefined ? updates.bio : existing.bio,
+          specialties: updates.specialties ?? existing.specialties,
+        };
+        saveCustomStaff(staffList);
+        return staffList[index];
       },
-      bio: updates.bio !== undefined ? updates.bio : existing.bio,
-      specialties: updates.specialties ?? existing.specialties,
-    };
-    saveCustomStaff(staffList);
-    return staffList[index];
-  },
+    ),
 
   deleteStaff: (id: string): Promise<void> =>
     withAuthFallback(
