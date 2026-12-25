@@ -295,11 +295,6 @@ def build_staff_timeline_slots(
     if not is_open or opened_at is None or effective_close is None:
         return result
 
-    now_ist = now_utc.astimezone(IST).replace(second=0, microsecond=0)
-    rem = now_ist.minute % 5
-    add_mins = 5 - rem if rem != 0 else 5
-    start_from = max((now_ist + timedelta(minutes=add_mins)).astimezone(timezone.utc), opened_at)
-
     blockers = [
         TimeRange(
             ensure_utc(a.start_time) - buffer_td,
@@ -315,16 +310,33 @@ def build_staff_timeline_slots(
                 combine_ist(target_date, lunch_start_t),
                 combine_ist(target_date, lunch_end_t),
             )
-            if lunch_range.end > start_from and lunch_range.start < effective_close:
+            if lunch_range.end > opened_at and lunch_range.start < effective_close:
                 result.append((lunch_range.start, lunch_range.end, "break", None))
                 blockers.append(lunch_range)
 
-    free_ranges = subtract_many([TimeRange(start_from, effective_close)], blockers)
-    for free in free_ranges:
-        cursor = free.start
-        while cursor + step_td <= free.end:
-            result.append((cursor, cursor + step_td, "available", None))
-            cursor += step_td
+    # Past unbooked gaps inside the open window (shown as red "past" slots)
+    past_end = min(now_utc, effective_close)
+    if opened_at < past_end:
+        past_free_ranges = subtract_many([TimeRange(opened_at, past_end)], blockers)
+        for free in past_free_ranges:
+            cursor = free.start
+            while cursor + step_td <= free.end:
+                result.append((cursor, cursor + step_td, "past", None))
+                cursor += step_td
+
+    # Future bookable open gaps
+    now_ist = now_utc.astimezone(IST).replace(second=0, microsecond=0)
+    rem = now_ist.minute % 5
+    add_mins = 5 - rem if rem != 0 else 5
+    start_from = max((now_ist + timedelta(minutes=add_mins)).astimezone(timezone.utc), opened_at)
+
+    if start_from < effective_close:
+        free_ranges = subtract_many([TimeRange(start_from, effective_close)], blockers)
+        for free in free_ranges:
+            cursor = free.start
+            while cursor + step_td <= free.end:
+                result.append((cursor, cursor + step_td, "available", None))
+                cursor += step_td
 
     result.sort(key=lambda item: item[0])
     return result

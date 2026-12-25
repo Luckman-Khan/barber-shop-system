@@ -531,7 +531,7 @@ export function Dashboard() {
       case "break":
         return "bg-zinc-900 border-zinc-800 text-zinc-500";
       case "past":
-        return "bg-zinc-950/80 border-zinc-900 text-zinc-600";
+        return "bg-rose-950/40 border-rose-500/50 text-rose-300";
     }
   };
 
@@ -1295,7 +1295,8 @@ export function Dashboard() {
                 <span className="h-2 w-2 rounded-full bg-sky-400" /> Completed
               </span>
               <span className="flex items-center gap-1 text-zinc-500">
-                <span className="h-2 w-2 rounded-full bg-zinc-600" /> Past / Break
+                <span className="h-2 w-2 rounded-full bg-rose-500" /> Past (Unbooked)
+              <span className="h-2 w-2 rounded-full bg-zinc-600 ml-1" /> Break
               </span>
             </div>
           </div>
@@ -1381,7 +1382,7 @@ export function Dashboard() {
                                 ? "Done"
                                 : slot.status === "break"
                                 ? "Lunch"
-                                : "Past"}
+                                : "Unbooked"}
                             </span>
                           </div>
                         );

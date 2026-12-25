@@ -1424,54 +1424,60 @@ export function calculateStaffTimelineFromAppointments(
   // (e.g. 7:50 PM - 8:20 PM instead of snapping them onto a fixed 7:30 / 8:00 grid).
   const slots: TimelineSlot[] = buildAppointmentOnlySlots(blockingAppointments);
 
-  // Generate dynamic future open slots inside each FREE gap between bookings
-  // so no valid gap (e.g. between 6:15–7:50 or 7:50–9:05) gets skipped when a later slot is booked.
-  const nowIST = new Date(nowMs + istOffsetMs);
-  const remMin = nowIST.getUTCMinutes() % 5;
-  const addMin = remMin !== 0 ? 5 - remMin : 5;
-  const startFromMs = Math.max(nowMs - (nowMs % 60_000) + addMin * 60_000, windowStartMs);
-
-  const busyIntervals = blockingAppointments
+  const busyAll = blockingAppointments
     .map((appt) => ({
       start: new Date(appt.start_time).getTime(),
       end: new Date(appt.end_time).getTime(),
     }))
-    .filter((b) => b.end > startFromMs && b.start < windowEndMs)
+    .filter((b) => b.end > windowStartMs && b.start < windowEndMs)
     .sort((a, b) => a.start - b.start);
 
-  const freeGaps: { start: number; end: number }[] = [];
-  let gapCursor = startFromMs;
-  for (const busy of busyIntervals) {
-    if (busy.start > gapCursor) {
-      freeGaps.push({ start: gapCursor, end: Math.min(busy.start, windowEndMs) });
+  const pushFreeGaps = (rangeStart: number, rangeEnd: number, slotStatus: "past" | "available") => {
+    if (rangeStart >= rangeEnd) return;
+    const gaps: { start: number; end: number }[] = [];
+    let gapCursor = rangeStart;
+    for (const busy of busyAll) {
+      if (busy.end <= rangeStart || busy.start >= rangeEnd) continue;
+      if (busy.start > gapCursor) {
+        gaps.push({ start: gapCursor, end: Math.min(busy.start, rangeEnd) });
+      }
+      if (busy.end > gapCursor) {
+        gapCursor = busy.end;
+      }
     }
-    if (busy.end > gapCursor) {
-      gapCursor = busy.end;
+    if (gapCursor < rangeEnd) {
+      gaps.push({ start: gapCursor, end: rangeEnd });
     }
-  }
-  if (gapCursor < windowEndMs) {
-    freeGaps.push({ start: gapCursor, end: windowEndMs });
-  }
+    for (const gap of gaps) {
+      let cursorMs = gap.start;
+      while (cursorMs + stepMs <= gap.end) {
+        const slotStartMs = cursorMs;
+        const slotEndMs = cursorMs + stepMs;
+        const slotStartIST = new Date(slotStartMs + istOffsetMs);
+        const slotEndIST = new Date(slotEndMs + istOffsetMs);
+        const slotStartMin = slotStartIST.getUTCHours() * 60 + slotStartIST.getUTCMinutes();
+        const slotEndMin = slotEndIST.getUTCHours() * 60 + slotEndIST.getUTCMinutes();
+        const isLunch = settings.lunch_break?.enabled && slotStartMin < lunchEnd && slotEndMin > lunchStart;
 
-  for (const gap of freeGaps) {
-    let cursorMs = gap.start;
-    while (cursorMs + stepMs <= gap.end) {
-      const slotStartMs = cursorMs;
-      const slotEndMs = cursorMs + stepMs;
-      const slotStartIST = new Date(slotStartMs + istOffsetMs);
-      const slotEndIST = new Date(slotEndMs + istOffsetMs);
-      const slotStartMin = slotStartIST.getUTCHours() * 60 + slotStartIST.getUTCMinutes();
-      const slotEndMin = slotEndIST.getUTCHours() * 60 + slotEndIST.getUTCMinutes();
-      const isLunch = settings.lunch_break?.enabled && slotStartMin < lunchEnd && slotEndMin > lunchStart;
-
-      slots.push({
-        start_time: new Date(slotStartMs).toISOString(),
-        end_time: new Date(slotEndMs).toISOString(),
-        status: isLunch ? "break" : "available",
-      });
-      cursorMs += stepMs;
+        slots.push({
+          start_time: new Date(slotStartMs).toISOString(),
+          end_time: new Date(slotEndMs).toISOString(),
+          status: isLunch ? "break" : slotStatus,
+        });
+        cursorMs += stepMs;
+      }
     }
-  }
+  };
+
+  // Past unbooked gaps inside the open window (red "past" slots)
+  pushFreeGaps(windowStartMs, Math.min(nowMs, windowEndMs), "past");
+
+  // Future bookable open gaps
+  const nowIST = new Date(nowMs + istOffsetMs);
+  const remMin = nowIST.getUTCMinutes() % 5;
+  const addMin = remMin !== 0 ? 5 - remMin : 5;
+  const startFromMs = Math.max(nowMs - (nowMs % 60_000) + addMin * 60_000, windowStartMs);
+  pushFreeGaps(startFromMs, windowEndMs, "available");
 
   slots.sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
 
