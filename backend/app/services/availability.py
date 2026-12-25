@@ -202,7 +202,12 @@ def appointment_overlap_query(
 
 
 async def calculate_availability(
-    db: AsyncSession, *, staff_id: UUID, service_id: UUID | None, target_date: date
+    db: AsyncSession,
+    *,
+    staff_id: UUID,
+    service_id: UUID | None,
+    target_date: date,
+    duration_minutes_override: int | None = None,
 ) -> list[TimeRange]:
     if await expire_stale_pending_appointments(db) > 0:
         await db.commit()
@@ -255,37 +260,33 @@ async def calculate_availability(
         blockers.append(TimeRange(query_start, now_utc))
 
     open_ranges = subtract_many(working_ranges, blockers)
-    duration = timedelta(minutes=service.duration_minutes)
+    duration = timedelta(minutes=duration_minutes_override or service.duration_minutes)
     step_minutes = shop_settings.slot_duration_minutes or 30
     step = timedelta(minutes=step_minutes)
 
     slots: list[TimeRange] = []
-    seen_starts: set[datetime] = set()
 
-    # Dynamic immediate slot if barber is free right now (rounded up to next 5-min mark)
-    if target_date == today and open_ranges:
+    if target_date == today:
+        # Step dynamically from current IST time (rounded up to next 5-min mark)
+        # so every subsequent slot stays spaced by `step_minutes` (default 30 min).
         now_ist = now_utc.astimezone(IST).replace(second=0, microsecond=0)
         rem = now_ist.minute % 5
         add_mins = 5 - rem if rem != 0 else 5
-        immediate_start = (now_ist + timedelta(minutes=add_mins)).astimezone(timezone.utc)
-        immediate_end = immediate_start + duration
-        if any(r.start <= immediate_start and immediate_end <= r.end for r in open_ranges):
-            slots.append(TimeRange(immediate_start, immediate_end))
-            seen_starts.add(immediate_start)
-
-    # Grid-aligned slots on clean clock boundaries from opened_at up to effective_close
-    grid_cursor = day_start
-    while grid_cursor < opened_at:
-        grid_cursor += step
-    while grid_cursor + duration <= effective_close:
-        grid_end = grid_cursor + duration
-        if (
-            grid_cursor not in seen_starts
-            and any(r.start <= grid_cursor and grid_end <= r.end for r in open_ranges)
-        ):
-            slots.append(TimeRange(grid_cursor, grid_end))
-            seen_starts.add(grid_cursor)
-        grid_cursor += step
+        cursor = (now_ist + timedelta(minutes=add_mins)).astimezone(timezone.utc)
+        while cursor + duration <= effective_close:
+            slot_end = cursor + duration
+            if any(r.start <= cursor and slot_end <= r.end for r in open_ranges):
+                slots.append(TimeRange(cursor, slot_end))
+            cursor += step
+    else:
+        grid_cursor = day_start
+        while grid_cursor < opened_at:
+            grid_cursor += step
+        while grid_cursor + duration <= effective_close:
+            grid_end = grid_cursor + duration
+            if any(r.start <= grid_cursor and grid_end <= r.end for r in open_ranges):
+                slots.append(TimeRange(grid_cursor, grid_end))
+            grid_cursor += step
 
     return slots
 

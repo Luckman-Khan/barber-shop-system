@@ -20,6 +20,9 @@ import {
   AuthUser,
   formatDateTime,
   formatMoney,
+  getAppointmentDuration,
+  getAppointmentPrice,
+  getAppointmentTitle,
   getAuthUser,
   getLastCustomerPhone,
   type Staff,
@@ -212,10 +215,10 @@ export function CustomerPortal() {
                     )}
 
                     <div className="space-y-2">
-                      <div className="flex items-center gap-2.5">
-                        <span className="font-bold text-base text-zinc-100">{appt.service.name}</span>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="font-bold text-base text-zinc-100">{getAppointmentTitle(appt)}</span>
                         <span className="text-xs font-mono font-semibold text-orange-400 font-bold">
-                          {formatMoney(appt.service.price)}
+                          {formatMoney(String(getAppointmentPrice(appt)))}
                         </span>
                         {getStatusBadge(appt.status)}
                       </div>
@@ -224,7 +227,7 @@ export function CustomerPortal() {
                         <div className="flex items-center gap-1.5">
                           <Clock className="h-3.5 w-3.5 text-orange-400" />
                           <span className="text-zinc-200 font-mono">{formatDateTime(appt.start_time)}</span>
-                          <span>({appt.service.duration_minutes} mins)</span>
+                          <span>({getAppointmentDuration(appt)} mins)</span>
                         </div>
 
                         <div className="flex items-center gap-1.5">

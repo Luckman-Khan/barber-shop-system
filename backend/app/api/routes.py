@@ -178,11 +178,16 @@ async def list_staff(db: AsyncSession = Depends(get_db)) -> list[StaffProfile]:
 async def get_availability(
     staff_id: UUID,
     service_id: UUID | None = None,
+    duration_minutes: int | None = Query(default=None, ge=5, le=480),
     target_date: date = Query(alias="date"),
     db: AsyncSession = Depends(get_db),
 ) -> list[AvailabilitySlot]:
     slots = await calculate_availability(
-        db, staff_id=staff_id, service_id=service_id, target_date=target_date
+        db,
+        staff_id=staff_id,
+        service_id=service_id,
+        target_date=target_date,
+        duration_minutes_override=duration_minutes,
     )
     return [AvailabilitySlot(start_time=slot.start, end_time=slot.end) for slot in slots]
 
@@ -200,7 +205,26 @@ async def book_appointment(
             detail="The shop is currently closed for bookings.",
         )
 
-    service = await get_service_or_404(db, payload.service_id)
+    raw_service_ids = list(payload.service_ids or [])
+    if not raw_service_ids and payload.service_id is not None:
+        raw_service_ids = [payload.service_id]
+    # Deduplicate while preserving order
+    unique_service_ids: list[UUID] = []
+    seen_ids: set[UUID] = set()
+    for sid in raw_service_ids:
+        if sid not in seen_ids:
+            seen_ids.add(sid)
+            unique_service_ids.append(sid)
+
+    selected_services: list[Service] = []
+    if unique_service_ids:
+        for sid in unique_service_ids:
+            selected_services.append(await get_service_or_404(db, sid))
+    else:
+        selected_services.append(await get_service_or_404(db, None))
+
+    service = selected_services[0]
+    total_duration = sum(s.duration_minutes for s in selected_services)
     staff = await get_staff_or_404(db, payload.staff_id)
     today_ist = current_ist_date()
     if staff.checked_in_date != today_ist or staff.checked_out_date == today_ist:
@@ -209,7 +233,7 @@ async def book_appointment(
             detail="This barber is not checked in or has checked out for today.",
         )
     start_time = ensure_utc(payload.start_time)
-    end_time = start_time + timedelta(minutes=service.duration_minutes)
+    end_time = start_time + timedelta(minutes=total_duration)
     if end_time > effective_close:
         raise HTTPException(
             status_code=400,
@@ -254,6 +278,7 @@ async def book_appointment(
         customer=customer,
         staff=staff,
         service=service,
+        services=selected_services,
         start_time=start_time,
         end_time=end_time,
         status=AppointmentStatus.PENDING,
@@ -329,6 +354,7 @@ async def daily_schedule(
         .options(
             selectinload(Appointment.customer),
             selectinload(Appointment.service),
+            selectinload(Appointment.services),
             selectinload(Appointment.staff).selectinload(StaffProfile.user),
         )
         .where(Appointment.start_time >= day_start)
@@ -831,6 +857,7 @@ async def _apply_token_action(
         .options(
             selectinload(Appointment.customer),
             selectinload(Appointment.service),
+            selectinload(Appointment.services),
             selectinload(Appointment.staff).selectinload(StaffProfile.user),
         )
         .where(
@@ -853,6 +880,7 @@ async def _load_appointment(db: AsyncSession, appointment_id: UUID) -> Appointme
         .options(
             selectinload(Appointment.customer),
             selectinload(Appointment.service),
+            selectinload(Appointment.services),
             selectinload(Appointment.staff).selectinload(StaffProfile.user),
         )
         .where(Appointment.id == appointment_id)

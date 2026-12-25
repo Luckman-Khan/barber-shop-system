@@ -36,10 +36,14 @@ import {
   formatMoney,
   formatTime,
   formatDateTime,
+  getAppointmentDuration,
+  getAppointmentPrice,
+  getAppointmentTitle,
   getAvailableDateOptions,
   getLastCustomerPhone,
   getRestoredActiveBooking,
   hasBeenReminded,
+  isBeardService,
   isCustomerMode,
   loadStore,
   markAsReminded,
@@ -59,7 +63,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
 
 const steps = [
-  { label: "Hairstyle", icon: Scissors },
+  { label: "Services", icon: Scissors },
   { label: "Master Barber", icon: UserRound },
   { label: "Time Slot", icon: CalendarDays },
   { label: "Confirm", icon: Check },
@@ -89,6 +93,8 @@ export function CustomerBooking() {
 
   const [step, setStep] = useState<number>(() => (paramTime ? 3 : 0));
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(() => paramService);
+  const [selectedBeardId, setSelectedBeardId] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<"hairstyles" | "beards">("hairstyles");
   const [selectedStaffId, setSelectedStaffId] = useState<string | null>(() => paramStaff);
   const [selectedDate, setSelectedDate] = useState<string>(() => paramDate || dateOptions[0].date);
   const [slot, setSlot] = useState<string | null>(() => paramTime);
@@ -173,7 +179,7 @@ export function CustomerBooking() {
                   playNotificationChime();
                   sendBrowserNotification(
                     "Booking Confirmed!",
-                    `Your ${latest.service.name} at ${formatTime(latest.start_time)} is confirmed.`,
+                    `Your ${getAppointmentTitle(latest)} at ${formatTime(latest.start_time)} is confirmed.`,
                     `cust-conf-${latest.id}`,
                   );
                 } else if (latest.status === "DECLINED") {
@@ -200,7 +206,7 @@ export function CustomerBooking() {
           playNotificationChime();
           sendBrowserNotification(
             `Haircut in ${diffMin} min`,
-            `Your ${appointment.service.name} starts at ${formatTime(appointment.start_time)}.`,
+            `Your ${getAppointmentTitle(appointment)} starts at ${formatTime(appointment.start_time)}.`,
             remKey,
           );
         }
@@ -239,26 +245,69 @@ export function CustomerBooking() {
   const isShopOpen = Boolean(shopSettings.is_shop_open);
 
   const activeServicesList = useMemo(() => {
-    if (services.data && services.data.length > 0) return services.data;
-    return mockServices;
+    const rawList = services.data && services.data.length > 0 ? services.data : mockServices;
+    // Ensure default beard styles are always available even if backend/localStorage didn't seed them yet
+    const hasBeards = rawList.some((s) => isBeardService(s));
+    if (hasBeards) return rawList;
+    return [...rawList, ...mockServices.filter((s) => isBeardService(s))];
   }, [services.data]);
+
+  const hairstyleServices = useMemo(
+    () => activeServicesList.filter((s) => !isBeardService(s)),
+    [activeServicesList],
+  );
+
+  const beardServices = useMemo(
+    () => activeServicesList.filter((s) => isBeardService(s)),
+    [activeServicesList],
+  );
 
   const activeStaffList = useMemo(() => {
     if (staffMembers.data && staffMembers.data.length > 0) return staffMembers.data;
     return mockStaff;
   }, [staffMembers.data]);
 
-  const isConsultation = selectedServiceId === CONSULTATION_SERVICE.id;
+  const isConsultation = selectedServiceId === CONSULTATION_SERVICE.id && !selectedBeardId;
+
+  const selectedHairstyle = useMemo(() => {
+    if (!selectedServiceId || selectedServiceId === CONSULTATION_SERVICE.id) return null;
+    return hairstyleServices.find((s) => s.id === selectedServiceId)
+      ?? activeServicesList.find((s) => s.id === selectedServiceId)
+      ?? null;
+  }, [hairstyleServices, activeServicesList, selectedServiceId]);
+
+  const selectedBeard = useMemo(() => {
+    if (!selectedBeardId) return null;
+    return beardServices.find((s) => s.id === selectedBeardId) ?? null;
+  }, [beardServices, selectedBeardId]);
+
+  const selectedServices = useMemo<Service[]>(() => {
+    if (isConsultation) return [CONSULTATION_SERVICE];
+    const items: Service[] = [];
+    if (selectedHairstyle) items.push(selectedHairstyle);
+    if (selectedBeard) items.push(selectedBeard);
+    return items;
+  }, [isConsultation, selectedHairstyle, selectedBeard]);
+
+  const totalDurationMinutes = useMemo(() => {
+    if (selectedServices.length === 0) return 30;
+    return selectedServices.reduce((sum, s) => sum + s.duration_minutes, 0);
+  }, [selectedServices]);
+
+  const totalPrice = useMemo(() => {
+    return selectedServices.reduce((sum, s) => sum + Number(s.price), 0);
+  }, [selectedServices]);
+
+  const combinedServiceLabel = useMemo(() => {
+    if (isConsultation) return "Consultation — Discuss at Shop";
+    if (selectedServices.length === 0) return "";
+    return selectedServices.map((s) => s.name).join(" + ");
+  }, [isConsultation, selectedServices]);
 
   const service = useMemo(() => {
-    if (selectedServiceId === CONSULTATION_SERVICE.id) {
-      return CONSULTATION_SERVICE;
-    }
-    if (selectedServiceId) {
-      return activeServicesList.find((s) => s.id === selectedServiceId) ?? activeServicesList[0];
-    }
-    return activeServicesList[0] ?? null;
-  }, [activeServicesList, selectedServiceId]);
+    if (isConsultation) return CONSULTATION_SERVICE;
+    return selectedServices[0] ?? activeServicesList[0] ?? null;
+  }, [isConsultation, selectedServices, activeServicesList]);
 
   const staff = useMemo(() => {
     if (selectedStaffId) {
@@ -268,13 +317,13 @@ export function CustomerBooking() {
   }, [activeStaffList, selectedStaffId]);
 
   const currentStaffId = selectedStaffId || activeStaffList[0]?.id;
-  const currentServiceId = selectedServiceId || activeServicesList[0]?.id;
+  const currentServiceId = service?.id || activeServicesList[0]?.id;
 
-  // Availability slots from backend API (with instant local fallback in mock mode)
+  // Availability slots from backend API using combined duration of all selected services
   const effectiveServiceId = currentServiceId || CONSULTATION_SERVICE.id;
   const availabilityQuery = useQuery({
-    queryKey: ["availability", currentStaffId, effectiveServiceId, selectedDate],
-    queryFn: () => api.availability(currentStaffId!, effectiveServiceId, selectedDate),
+    queryKey: ["availability", currentStaffId, effectiveServiceId, selectedDate, totalDurationMinutes],
+    queryFn: () => api.availability(currentStaffId!, effectiveServiceId, selectedDate, totalDurationMinutes),
     enabled: Boolean(currentStaffId && selectedDate),
     refetchInterval: 30_000,
   });
@@ -282,17 +331,20 @@ export function CustomerBooking() {
 
   const categories = useMemo(() => {
     const cats = new Set<string>();
-    activeServicesList.forEach((s) => {
+    hairstyleServices.forEach((s) => {
       if (s.category) cats.add(s.category);
     });
     return ["All", ...Array.from(cats)];
-  }, [activeServicesList]);
+  }, [hairstyleServices]);
 
   const filteredServices = useMemo(() => {
+    const source = activeSection === "beards" ? beardServices : hairstyleServices;
     const query = searchQuery.trim().toLowerCase();
-    return activeServicesList.filter((item) => {
+    return source.filter((item) => {
       const matchesCategory =
-        activeCategory === "All" || item.category === activeCategory;
+        activeSection === "beards" ||
+        activeCategory === "All" ||
+        item.category === activeCategory;
       const matchesSearch =
         !query ||
         item.name.toLowerCase().includes(query) ||
@@ -301,7 +353,7 @@ export function CustomerBooking() {
         item.tags?.some((t) => t.toLowerCase().includes(query));
       return Boolean(matchesCategory && matchesSearch);
     });
-  }, [activeServicesList, activeCategory, searchQuery]);
+  }, [activeSection, beardServices, hairstyleServices, activeCategory, searchQuery]);
 
   const booking = useMutation({
     mutationFn: api.book,
@@ -327,10 +379,16 @@ export function CustomerBooking() {
       return;
     }
     setErrorMessage(null);
+    const chosenIds = isConsultation
+      ? [CONSULTATION_SERVICE.id]
+      : selectedServices.length > 0
+        ? selectedServices.map((s) => s.id)
+        : [activeService.id];
     booking.mutate({
       name: customer.name.trim(),
       phone: phoneNumber,
-      service_id: activeService.id,
+      service_id: chosenIds[0],
+      service_ids: chosenIds,
       staff_id: activeStaffMember.id,
       start_time: slot,
       notes: isConsultation
@@ -449,7 +507,12 @@ export function CustomerBooking() {
             <div>
               <p className="font-bold text-amber-100">Shop is Currently Closed</p>
               <p className="text-xs text-amber-200/80 mt-0.5">
-                You can browse hairstyles below, and bookings will open as soon as the owner opens the shop.
+                You can browse hairstyles below, and new bookings will open as soon as the owner opens the shop.{" "}
+                Already have a booking?{" "}
+                <Link href="/my-bookings" className="underline font-semibold text-amber-100 hover:text-white">
+                  Monitor it in My Bookings
+                </Link>
+                .
               </p>
             </div>
           </div>
@@ -480,14 +543,16 @@ export function CustomerBooking() {
           </div>
         )}
 
-        {/* Step 0: Choose Hairstyle */}
+        {/* Step 0: Choose Hairstyle & Beard */}
         {step === 0 && (
-          <div className="space-y-6">
+          <div className="space-y-6 pb-24">
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
               <div>
-                <h2 className="text-2xl font-bold text-zinc-100 font-sans">Step 1: Choose Your Hairstyle</h2>
+                <h2 className="text-2xl font-bold text-zinc-100 font-sans">
+                  Step 1: Choose Hairstyle &amp; Beard
+                </h2>
                 <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
-                  Select your desired haircut look from our curated hairstyle collection.
+                  Pick a hairstyle, a beard style, or both together — time, price &amp; slots update automatically.
                 </p>
               </div>
 
@@ -498,81 +563,135 @@ export function CustomerBooking() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search fade, crop, mullet, wolf..."
+                  placeholder={activeSection === "beards" ? "Search goatee, balbo, stubble..." : "Search fade, crop, mullet, wolf..."}
                   className="w-full h-10 pl-9 pr-4 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-hidden focus:border-orange-500"
                 />
               </div>
             </div>
 
-            {/* Category Filter Pills */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setActiveCategory(cat)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
-                    activeCategory === cat
-                      ? "bg-[#FF5722] text-white shadow-md shadow-orange-500/20 font-bold"
-                      : "bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-
-            {/* Hairstyles Grid (Clean: Top Face Framing, Name, Price, Time) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-              {/* Skip Service — Consultation Card */}
+            {/* Primary Section Tabs: Hairstyles | Beards */}
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => {
-                  enableCustomerMode();
-                  setCustomerMode(true);
-                  setSelectedServiceId(CONSULTATION_SERVICE.id);
-                  setStep(1);
+                  setActiveSection("hairstyles");
+                  setSearchQuery("");
                 }}
-                className={`group rounded-2xl border overflow-hidden transition-all duration-200 flex flex-col justify-between relative text-left ${
-                  isConsultation
-                    ? "border-violet-500 ring-2 ring-violet-500/50 shadow-xl shadow-violet-500/15 bg-violet-950/30"
-                    : "border-dashed border-zinc-700 hover:border-violet-500/60 hover:bg-violet-950/10 bg-zinc-900/40"
+                className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all border ${
+                  activeSection === "hairstyles"
+                    ? "bg-[#FF5722] border-orange-400 text-white shadow-lg shadow-orange-500/25"
+                    : "bg-zinc-900 border-zinc-800 text-zinc-300 hover:bg-zinc-800"
                 }`}
               >
-                <div className="relative aspect-[3/4] w-full bg-gradient-to-br from-violet-950/60 via-zinc-950 to-zinc-900 overflow-hidden flex flex-col items-center justify-center gap-3 p-6">
-                  <div className="h-16 w-16 rounded-2xl bg-violet-500/20 border-2 border-violet-500/40 flex items-center justify-center text-violet-400 shadow-xl">
-                    <MessageSquare className="h-8 w-8" />
-                  </div>
-                  <div className="text-center space-y-1">
-                    <span className="text-lg font-bold text-violet-300 block">Skip Selection</span>
-                    <span className="text-xs text-zinc-400 block leading-relaxed max-w-[200px]">
-                      I&apos;ll discuss my desired hairstyle with the barber at the shop
-                    </span>
-                  </div>
-                  <Badge className="bg-violet-500/20 text-violet-300 border-violet-500/40 text-[10px] font-bold mt-2">
-                    <MessageSquare className="h-2.5 w-2.5 mr-1" />
-                    Open Consultation
-                  </Badge>
-                </div>
-                <div className="p-4 space-y-3">
-                  <h3 className="font-bold text-base text-violet-300 truncate">
-                    Consultation — Discuss with Barber
-                  </h3>
-                  <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-1.5 text-zinc-400 font-medium">
-                      <Clock3 className="h-3.5 w-3.5 text-violet-400" />
-                      <span>30 min slot</span>
-                    </div>
-                    <span className="text-violet-400 font-semibold flex items-center gap-1">
-                      {isConsultation ? "Selected" : "Choose"}
-                      <ChevronRight className="h-3 w-3" />
-                    </span>
-                  </div>
-                </div>
+                <Scissors className="h-4 w-4" />
+                <span>Hairstyles ({hairstyleServices.length})</span>
+                {selectedHairstyle && (
+                  <span className="ml-1 inline-flex items-center justify-center h-5 w-5 rounded-full bg-emerald-500 text-zinc-950 text-[10px] font-black">
+                    <Check className="h-3 w-3" />
+                  </span>
+                )}
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSection("beards");
+                  setSearchQuery("");
+                }}
+                className={`px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all border ${
+                  activeSection === "beards"
+                    ? "bg-[#FF5722] border-orange-400 text-white shadow-lg shadow-orange-500/25"
+                    : "bg-zinc-900 border-zinc-800 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>Beards ({beardServices.length})</span>
+                <span className="text-[11px] opacity-80 font-mono font-normal">₹100–₹150</span>
+                {selectedBeard && (
+                  <span className="ml-1 inline-flex items-center justify-center h-5 w-5 rounded-full bg-emerald-500 text-zinc-950 text-[10px] font-black">
+                    <Check className="h-3 w-3" />
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {/* Category Filter Pills (Hairstyles only) */}
+            {activeSection === "hairstyles" && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setActiveCategory(cat)}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+                      activeCategory === cat
+                        ? "bg-orange-500/20 border border-orange-500/60 text-orange-300 font-bold"
+                        : "bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Services Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+              {/* Skip Service — Consultation Card (shown on Hairstyles tab) */}
+              {activeSection === "hairstyles" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    enableCustomerMode();
+                    setCustomerMode(true);
+                    setSelectedServiceId(CONSULTATION_SERVICE.id);
+                    setSelectedBeardId(null);
+                    setStep(1);
+                  }}
+                  className={`group rounded-2xl border overflow-hidden transition-all duration-200 flex flex-col justify-between relative text-left ${
+                    isConsultation
+                      ? "border-violet-500 ring-2 ring-violet-500/50 shadow-xl shadow-violet-500/15 bg-violet-950/30"
+                      : "border-dashed border-zinc-700 hover:border-violet-500/60 hover:bg-violet-950/10 bg-zinc-900/40"
+                  }`}
+                >
+                  <div className="relative aspect-[3/4] w-full bg-gradient-to-br from-violet-950/60 via-zinc-950 to-zinc-900 overflow-hidden flex flex-col items-center justify-center gap-3 p-6">
+                    <div className="h-16 w-16 rounded-2xl bg-violet-500/20 border-2 border-violet-500/40 flex items-center justify-center text-violet-400 shadow-xl">
+                      <MessageSquare className="h-8 w-8" />
+                    </div>
+                    <div className="text-center space-y-1">
+                      <span className="text-lg font-bold text-violet-300 block">Skip Selection</span>
+                      <span className="text-xs text-zinc-400 block leading-relaxed max-w-[200px]">
+                        I&apos;ll discuss my desired hairstyle &amp; beard with the barber at the shop
+                      </span>
+                    </div>
+                    <Badge className="bg-violet-500/20 text-violet-300 border-violet-500/40 text-[10px] font-bold mt-2">
+                      <MessageSquare className="h-2.5 w-2.5 mr-1" />
+                      Open Consultation
+                    </Badge>
+                  </div>
+                  <div className="p-4 space-y-3">
+                    <h3 className="font-bold text-base text-violet-300 truncate">
+                      Consultation — Discuss with Barber
+                    </h3>
+                    <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-1.5 text-zinc-400 font-medium">
+                        <Clock3 className="h-3.5 w-3.5 text-violet-400" />
+                        <span>30 min slot</span>
+                      </div>
+                      <span className="text-violet-400 font-semibold flex items-center gap-1">
+                        {isConsultation ? "Selected" : "Choose"}
+                        <ChevronRight className="h-3 w-3" />
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              )}
+
               {filteredServices.map((item) => {
-                const isSelected = service?.id === item.id;
+                const isItemBeard = isBeardService(item);
+                const isSelected = isItemBeard
+                  ? selectedBeardId === item.id
+                  : selectedServiceId === item.id;
 
                 return (
                   <div
@@ -585,7 +704,9 @@ export function CustomerBooking() {
                   >
                     {/* Image Preview Container (Standardized 3:4 Portrait Framing) */}
                     <div
-                      className="relative aspect-[3/4] w-full bg-zinc-950 overflow-hidden cursor-pointer"
+                      className={`relative aspect-[3/4] w-full overflow-hidden cursor-pointer ${
+                        isItemBeard ? "bg-zinc-100" : "bg-zinc-950"
+                      }`}
                       onClick={() => setPreviewHairstyle(item)}
                     >
                       {item.image_url ? (
@@ -620,12 +741,20 @@ export function CustomerBooking() {
                             e.stopPropagation();
                             setPreviewHairstyle(item);
                           }}
-                          className="h-8 w-8 rounded-full bg-zinc-950/85 backdrop-blur-md text-zinc-300 hover:text-white hover:bg-orange-500 hover:text-white flex items-center justify-center transition-all pointer-events-auto shadow-lg"
+                          className="h-8 w-8 rounded-full bg-zinc-950/85 backdrop-blur-md text-zinc-300 hover:text-white hover:bg-orange-500 flex items-center justify-center transition-all pointer-events-auto shadow-lg"
                           title="Expand full photo & details"
                         >
                           <Maximize2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
+
+                      {/* Selected Pill */}
+                      {isSelected && (
+                        <div className="absolute bottom-2.5 left-2.5 bg-emerald-500 text-zinc-950 text-[10px] font-black uppercase px-2 py-1 rounded-lg flex items-center gap-1 shadow-md">
+                          <Check className="h-3 w-3" />
+                          Added
+                        </div>
+                      )}
 
                       {/* Price Tag Overlay */}
                       <div className="absolute bottom-2.5 right-2.5 font-mono text-sm font-bold bg-zinc-950/90 px-2.5 py-1 rounded-lg text-orange-400 border border-zinc-800 shadow-md">
@@ -633,7 +762,7 @@ export function CustomerBooking() {
                       </div>
                     </div>
 
-                    {/* Card Details: Name, Time, and Clean Action (No Description) */}
+                    {/* Card Details: Name, Time, and Toggle Action */}
                     <div className="p-4 space-y-3">
                       <div className="flex items-center justify-between gap-2">
                         <h3
@@ -656,17 +785,33 @@ export function CustomerBooking() {
                           onClick={() => {
                             enableCustomerMode();
                             setCustomerMode(true);
-                            setSelectedServiceId(item.id);
-                            setStep(1);
+                            setSlot(null);
+                            if (isItemBeard) {
+                              setSelectedBeardId((prev) => (prev === item.id ? null : item.id));
+                              if (selectedServiceId === CONSULTATION_SERVICE.id) {
+                                setSelectedServiceId(null);
+                              }
+                            } else {
+                              setSelectedServiceId((prev) => (prev === item.id ? null : item.id));
+                            }
                           }}
                           className={`h-8 text-xs font-bold gap-1 px-3.5 ${
                             isSelected
-                              ? "bg-orange-500 text-white shadow-md shadow-orange-500/20"
+                              ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20"
                               : "bg-[#FF5722] hover:bg-[#F4511E] text-white shadow-md shadow-orange-500/20"
                           }`}
                         >
-                          {isSelected ? "Selected" : "Select"}
-                          <ChevronRight className="h-3 w-3" />
+                          {isSelected ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              Selected
+                            </>
+                          ) : (
+                            <>
+                              Add
+                              <ChevronRight className="h-3 w-3" />
+                            </>
+                          )}
                         </Button>
                       </div>
                     </div>
@@ -674,6 +819,80 @@ export function CustomerBooking() {
                 );
               })}
             </div>
+
+            {/* Sticky Selection Summary Bar */}
+            {selectedServices.length > 0 && !isConsultation && (
+              <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-4xl">
+                <div className="rounded-2xl border border-orange-500/50 bg-zinc-950/95 backdrop-blur-md p-3.5 sm:p-4 shadow-2xl shadow-orange-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    {selectedHairstyle && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-orange-500/15 border border-orange-500/40 text-orange-200 text-xs font-semibold">
+                        <Scissors className="h-3 w-3 text-orange-400" />
+                        <span className="truncate max-w-[150px]">{selectedHairstyle.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedServiceId(null)}
+                          className="hover:text-white"
+                          aria-label={`Remove ${selectedHairstyle.name}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    )}
+                    {selectedBeard && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs font-semibold">
+                        <Sparkles className="h-3 w-3 text-emerald-400" />
+                        <span className="truncate max-w-[150px]">{selectedBeard.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBeardId(null)}
+                          className="hover:text-white"
+                          aria-label={`Remove ${selectedBeard.name}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    )}
+                    {!selectedBeard && activeSection === "hairstyles" && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection("beards")}
+                        className="text-xs font-semibold text-zinc-400 hover:text-orange-400 underline underline-offset-2"
+                      >
+                        + Add Beard?
+                      </button>
+                    )}
+                    {!selectedHairstyle && activeSection === "beards" && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection("hairstyles")}
+                        className="text-xs font-semibold text-zinc-400 hover:text-orange-400 underline underline-offset-2"
+                      >
+                        + Add Hairstyle?
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                    <div className="text-right leading-tight">
+                      <div className="text-sm font-mono font-bold text-orange-400">
+                        {formatMoney(String(totalPrice))}
+                      </div>
+                      <div className="text-[11px] text-zinc-400 font-medium">
+                        {totalDurationMinutes} mins total
+                      </div>
+                    </div>
+                    <Button
+                      onClick={() => setStep(1)}
+                      className="h-10 px-5 bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-xs gap-1.5 rounded-xl shadow-lg shadow-orange-500/25"
+                    >
+                      Continue to Barber
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -687,12 +906,12 @@ export function CustomerBooking() {
                   {isConsultation ? (
                     <>Chosen: <strong className="text-violet-400">Consultation — Discuss at Shop</strong> (30 min slot • Price TBD)</>
                   ) : (
-                    <>Chosen Look: <strong className="text-orange-400">{service?.name}</strong> ({service?.duration_minutes} mins • {service ? formatMoney(service.price) : ""})</>
+                    <>Chosen: <strong className="text-orange-400">{combinedServiceLabel}</strong> ({totalDurationMinutes} mins • {formatMoney(String(totalPrice))})</>
                   )}
                 </p>
               </div>
               <Button variant="ghost" size="sm" onClick={() => setStep(0)} className="text-xs text-zinc-400">
-                Change Hairstyle
+                Change Services
               </Button>
             </div>
 
@@ -780,8 +999,9 @@ export function CustomerBooking() {
                   {isConsultation ? (
                     <strong className="text-violet-400">Consultation — Discuss at Shop</strong>
                   ) : (
-                    <strong className="text-orange-400">{service?.name}</strong>
-                  )}
+                    <strong className="text-orange-400">{combinedServiceLabel}</strong>
+                  )}{" "}
+                  <span className="text-zinc-500">({totalDurationMinutes} min total)</span>
                 </p>
               </div>
               <Button variant="ghost" size="sm" onClick={() => setStep(1)} className="text-xs text-zinc-400 self-start sm:self-auto">
@@ -820,7 +1040,7 @@ export function CustomerBooking() {
                           <span>{formatTime(item.start_time)}</span>
                         </div>
                         <span className="text-[10px] opacity-80 font-sans">
-                          {service?.duration_minutes}m slot
+                          {totalDurationMinutes}m slot
                         </span>
                       </button>
                     );
@@ -891,21 +1111,25 @@ export function CustomerBooking() {
                     <div className={`text-xs font-semibold uppercase tracking-wider ${
                       isConsultation ? "text-violet-400" : "text-orange-400"
                     }`}>
-                      {isConsultation ? "Open Consultation" : "Selected Look"}
+                      {isConsultation
+                        ? "Open Consultation"
+                        : selectedServices.length > 1
+                          ? "Selected Combo"
+                          : "Selected Service"}
                     </div>
-                    <div className="text-lg font-bold text-zinc-100 truncate">{service?.name}</div>
+                    <div className="text-lg font-bold text-zinc-100 truncate">{combinedServiceLabel}</div>
                     <div className="text-xs text-zinc-400">
                       {isConsultation
                         ? "Service to be discussed at the shop • 30 min slot"
-                        : `${service?.category} • ${service?.duration_minutes} mins`}
+                        : `${totalDurationMinutes} mins total`}
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-xs text-zinc-400">Price</div>
+                    <div className="text-xs text-zinc-400">Total Price</div>
                     <div className={`text-lg font-mono font-bold ${
                       isConsultation ? "text-violet-400" : "text-orange-400"
                     }`}>
-                      {isConsultation ? "TBD" : (service ? formatMoney(service.price) : "")}
+                      {isConsultation ? "TBD" : formatMoney(String(totalPrice))}
                     </div>
                   </div>
                 </div>
@@ -1062,17 +1286,17 @@ export function CustomerBooking() {
                   </div>
                 ) : null}
                 <div className="flex-1 min-w-0">
-                  <span className="text-sm font-bold text-zinc-100 block truncate">{appointment.service.name}</span>
+                  <span className="text-sm font-bold text-zinc-100 block truncate">{getAppointmentTitle(appointment)}</span>
                   <span className="text-xs text-zinc-400">
                     {appointment.service.id === CONSULTATION_SERVICE.id
                       ? "Service to be discussed at the shop"
-                      : appointment.service.category}
+                      : `${getAppointmentDuration(appointment)} mins total`}
                   </span>
                 </div>
                 <span className="font-mono text-sm font-bold text-orange-400">
                   {appointment.service.id === CONSULTATION_SERVICE.id
                     ? "TBD"
-                    : formatMoney(appointment.service.price)}
+                    : formatMoney(String(getAppointmentPrice(appointment)))}
                 </span>
               </div>
 
@@ -1253,13 +1477,20 @@ export function CustomerBooking() {
 
                 <Button
                   onClick={() => {
-                    setSelectedServiceId(previewHairstyle.id);
+                    if (isBeardService(previewHairstyle)) {
+                      setSelectedBeardId(previewHairstyle.id);
+                      if (selectedServiceId === CONSULTATION_SERVICE.id) {
+                        setSelectedServiceId(null);
+                      }
+                    } else {
+                      setSelectedServiceId(previewHairstyle.id);
+                    }
+                    setSlot(null);
                     setPreviewHairstyle(null);
-                    setStep(1);
                   }}
                   className="flex-2 h-10 bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-xs gap-1.5 shadow-lg shadow-orange-500/25"
                 >
-                  Select This Style
+                  {isBeardService(previewHairstyle) ? "Add This Beard" : "Add This Hairstyle"}
                   <ChevronRight className="h-4 w-4" />
                 </Button>
               </div>

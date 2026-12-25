@@ -49,6 +49,9 @@ import {
   demoAccounts,
   formatMoney,
   formatTime,
+  getAppointmentDuration,
+  getAppointmentPrice,
+  getAppointmentTitle,
   getAvailableDateOptions,
   getAuthUser,
   hasBeenReminded,
@@ -70,6 +73,7 @@ import {
 } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { TimePicker12h } from "@/components/ui/time-picker-12h";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -213,8 +217,8 @@ export function Dashboard() {
               const barber = staffList.find((s) => s.id === appt.staff_id);
           const barberName = barber?.user.name || "Master Barber";
           const msg = isForMe
-            ? `New Booking: ${appt.customer.name} booked ${appt.service.name} at ${formatTime(appt.start_time)} IST!`
-            : `New Booking: ${appt.customer.name} booked ${barberName} for ${appt.service.name} (${formatTime(appt.start_time)})`;
+            ? `New Booking: ${appt.customer.name} booked ${getAppointmentTitle(appt)} at ${formatTime(appt.start_time)} IST!`
+            : `New Booking: ${appt.customer.name} booked ${barberName} for ${getAppointmentTitle(appt)} (${formatTime(appt.start_time)})`;
 
           setIncomingAlert({
             appointment: appt,
@@ -309,7 +313,7 @@ export function Dashboard() {
         playNotificationChime();
         sendBrowserNotification(
           "New Booking Request",
-          `${appt.customer.name} • ${appt.service.name} at ${formatTime(appt.start_time)}`,
+          `${appt.customer.name} • ${getAppointmentTitle(appt)} at ${formatTime(appt.start_time)}`,
           `new-booking-${appt.id}`,
         );
       }
@@ -329,7 +333,7 @@ export function Dashboard() {
             playNotificationChime();
             sendBrowserNotification(
               `Appointment in ${diffMin} min`,
-              `${appt.customer.name} • ${appt.service.name} at ${formatTime(appt.start_time)}`,
+              `${appt.customer.name} • ${getAppointmentTitle(appt)} at ${formatTime(appt.start_time)}`,
               remKey,
             );
           }
@@ -342,7 +346,7 @@ export function Dashboard() {
   }, [confirmed]);
 
   const totalRevenue = completed.reduce(
-    (sum, a) => sum + Number(a.service.price),
+    (sum, a) => sum + getAppointmentPrice(a),
     0
   );
 
@@ -378,7 +382,7 @@ export function Dashboard() {
       const staffPending = staffAppts.filter((a) => a.status === "PENDING").length;
       const staffConfirmed = staffAppts.filter((a) => a.status === "CONFIRMED").length;
       const staffCompleted = staffAppts.filter((a) => a.status === "COMPLETED");
-      const staffRevenue = staffCompleted.reduce((sum, a) => sum + Number(a.service.price), 0);
+      const staffRevenue = staffCompleted.reduce((sum, a) => sum + getAppointmentPrice(a), 0);
 
       const timeline = calculateStaffTimelineFromAppointments(
         staff,
@@ -422,7 +426,7 @@ export function Dashboard() {
         liveState = {
           state: "BUSY",
           label: "Working / Busy",
-          detail: `${activeCurrentAppt.customer.name} • ${activeCurrentAppt.service.name} (until ${formatTime(activeCurrentAppt.end_time)})`,
+          detail: `${activeCurrentAppt.customer.name} • ${getAppointmentTitle(activeCurrentAppt)} (until ${formatTime(activeCurrentAppt.end_time)})`,
         };
       } else if (upcomingAppt) {
         const diffMin = Math.round(
@@ -728,11 +732,11 @@ export function Dashboard() {
                 <label className="text-[11px] text-zinc-400 whitespace-nowrap">
                   Close at:
                 </label>
-                <Input
-                  type="time"
+                <TimePicker12h
                   value={plannedCloseInput}
-                  onChange={(e) => setPlannedCloseInput(e.target.value)}
-                  className="h-8 w-32 bg-zinc-950 border-zinc-700 text-xs text-zinc-100"
+                  onChange={setPlannedCloseInput}
+                  allowEmpty
+                  compact
                 />
               </div>
 
@@ -845,7 +849,7 @@ export function Dashboard() {
           <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs flex items-center gap-2">
             <Lock className="h-4 w-4 shrink-0 text-rose-400" />
             <span>
-              The shop is currently closed. You will be able to check in once the owner opens the shop.
+              The shop is currently closed for new bookings. Existing non-cancelled bookings remain visible below so you can continue monitoring them.
             </span>
           </div>
         )}
@@ -1126,10 +1130,10 @@ export function Dashboard() {
                     <div>
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-sm text-zinc-100">{appt.customer.name}</span>
-                        <span className="text-xs font-mono text-orange-400 font-bold">{formatMoney(appt.service.price)}</span>
+                        <span className="text-xs font-mono text-orange-400 font-bold">{formatMoney(String(getAppointmentPrice(appt)))}</span>
                       </div>
                       <div className="text-xs text-zinc-300 mt-0.5 font-medium">
-                        {appt.service.name} • {formatTime(appt.start_time)}
+                        {getAppointmentTitle(appt)} • {formatTime(appt.start_time)}
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-zinc-400 font-mono mt-1 pt-1 border-t border-zinc-800/60">
                         <span>Phone: {appt.customer.phone_number}</span>
@@ -1241,7 +1245,7 @@ export function Dashboard() {
             {staffTimelines.map((timeline) => {
               const isCheckedIn = timeline.staff.is_available_today !== false;
               const bookedCount = timeline.slots.filter((s) => s.status === "booked").length;
-              const availableCount = isCheckedIn
+              const availableCount = isShopOpen && isCheckedIn
                 ? timeline.slots.filter((s) => s.status === "available").length
                 : 0;
 
@@ -1294,7 +1298,7 @@ export function Dashboard() {
                             }`}
                             title={
                               appt
-                                ? `${appt.customer.name} - ${appt.service.name} (${formatTime(slot.start_time)})`
+                                ? `${appt.customer.name} - ${getAppointmentTitle(appt)} (${formatTime(slot.start_time)})`
                                 : isOfflineSlot
                                 ? `OFFLINE (${formatTime(slot.start_time)})`
                                 : `${slot.status.toUpperCase()} (${formatTime(slot.start_time)})`
@@ -1389,7 +1393,7 @@ export function Dashboard() {
                               <span className="text-xs font-mono font-bold text-orange-400">
                                 {appt.service.id === WALK_IN_SERVICE.id || appt.service.id === CONSULTATION_SERVICE.id
                                   ? "TBD"
-                                  : formatMoney(appt.service.price)}
+                                  : formatMoney(String(getAppointmentPrice(appt)))}
                               </span>
                               {getStatusBadge(appt.status)}
                               {appt.service.id === WALK_IN_SERVICE.id && (
@@ -1409,7 +1413,7 @@ export function Dashboard() {
                             <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-400">
                               <div className="flex items-center gap-1.5">
                                 <Scissors className="h-3.5 w-3.5 text-orange-400" />
-                                <span className="text-zinc-200">{appt.service.name}</span>
+                                <span className="text-zinc-200">{getAppointmentTitle(appt)} ({getAppointmentDuration(appt)}m)</span>
                               </div>
 
                               <div className="flex items-center gap-1.5">

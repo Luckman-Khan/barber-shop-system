@@ -110,6 +110,7 @@ class BookingCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     phone: str = Field(min_length=6, max_length=32)
     service_id: UUID | None = None
+    service_ids: list[UUID] | None = None
     staff_id: UUID
     start_time: datetime
     notes: str | None = None
@@ -153,6 +154,9 @@ class AppointmentRead(BaseModel):
     customer: UserRead
     staff_id: UUID
     service: ServiceRead
+    services: list[ServiceRead] = []
+    total_price: Decimal | None = None
+    total_duration_minutes: int | None = None
     start_time: datetime
     end_time: datetime
     status: AppointmentStatus

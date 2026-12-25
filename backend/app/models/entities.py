@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Boolean, Date, DateTime, Enum, ForeignKey, Integer, Numeric, String, Text, Time
+from sqlalchemy import Boolean, Column, Date, DateTime, Enum, ForeignKey, Integer, Numeric, String, Table, Text, Time
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import Uuid
@@ -87,6 +87,14 @@ class Service(UUIDPrimaryKeyMixin, Base):
     appointments: Mapped[list["Appointment"]] = relationship(back_populates="service")
 
 
+appointment_services = Table(
+    "appointment_services",
+    Base.metadata,
+    Column("appointment_id", ForeignKey("appointments.id", ondelete="CASCADE"), primary_key=True),
+    Column("service_id", ForeignKey("services.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
 class Appointment(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     __tablename__ = "appointments"
 
@@ -109,6 +117,22 @@ class Appointment(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     customer: Mapped[User] = relationship(back_populates="appointments", lazy="selectin")
     staff: Mapped[StaffProfile] = relationship(back_populates="appointments", lazy="selectin")
     service: Mapped[Service] = relationship(back_populates="appointments", lazy="selectin")
+    services: Mapped[list[Service]] = relationship(
+        secondary=appointment_services,
+        lazy="selectin",
+    )
+
+    @property
+    def total_price(self) -> Decimal:
+        if self.services:
+            return sum((s.price for s in self.services), Decimal("0.00"))
+        return self.service.price if self.service else Decimal("0.00")
+
+    @property
+    def total_duration_minutes(self) -> int:
+        if self.services:
+            return sum(s.duration_minutes for s in self.services)
+        return self.service.duration_minutes if self.service else 0
 
 
 class ShopSettingsModel(Base):

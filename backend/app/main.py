@@ -6,7 +6,8 @@ from sqlalchemy import text
 
 from app.api.routes import router
 from app.core.config import get_settings
-from app.db.session import engine
+from app.db.seed import ensure_beard_services
+from app.db.session import AsyncSessionLocal, engine
 
 
 @asynccontextmanager
@@ -20,6 +21,16 @@ async def lifespan(_: FastAPI):
                 "ADD COLUMN IF NOT EXISTS planned_close_at TIMESTAMPTZ"
             )
         )
+        await conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS appointment_services ("
+                "appointment_id UUID NOT NULL REFERENCES appointments(id) ON DELETE CASCADE, "
+                "service_id UUID NOT NULL REFERENCES services(id) ON DELETE CASCADE, "
+                "PRIMARY KEY (appointment_id, service_id))"
+            )
+        )
+    async with AsyncSessionLocal() as session:
+        await ensure_beard_services(session)
     yield
 
 

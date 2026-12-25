@@ -1,10 +1,13 @@
 from dataclasses import dataclass
+from datetime import timedelta, timezone
 
 import httpx
 
 from app.core.config import get_settings
 from app.models.entities import Appointment
 from app.models.enums import AppointmentStatus
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 
 @dataclass(frozen=True)
@@ -29,13 +32,20 @@ class NotificationService:
 
     async def dispatch_staff_request(self, appointment: Appointment) -> NotificationPayload:
         assert appointment.action_token is not None
+        start_ist = appointment.start_time.astimezone(IST)
+        formatted_start = start_ist.strftime("%b %d, %I:%M %p").replace(" 0", " ")
+        service_names = (
+            " + ".join(s.name for s in appointment.services)
+            if appointment.services
+            else appointment.service.name
+        )
         payload = NotificationPayload(
             channel="whatsapp",
             recipient=appointment.staff.user.phone_number,
             title="New booking request",
             body=(
-                f"{appointment.customer.name} requested {appointment.service.name} "
-                f"at {appointment.start_time.isoformat()}."
+                f"{appointment.customer.name} requested {service_names} "
+                f"at {formatted_start}."
             ),
             actions=self.action_links(appointment.action_token),
         )

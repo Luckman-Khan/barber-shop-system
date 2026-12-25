@@ -31,6 +31,37 @@ SERVICES = [
 ]
 
 
+BEARD_SERVICES = [
+    ("Short Stubble", 15, "100.00", "Clean, even short stubble trim with crisp neckline and cheek line detailing.", "/beards/short_stubble.png"),
+    ("Goatee / Circle Beard", 20, "120.00", "Classic sculpted goatee and connected mustache with sharp razor edging.", "/beards/goatee.jpg"),
+    ("Corporate Beard", 20, "130.00", "Neat, tapered short boxed beard shaped cleanly along the jawline and cheeks.", "/beards/corporate_beard.jpg"),
+    ("Balbo Beard", 25, "140.00", "Disconnected trimmed mustache paired with a contoured chin beard and smooth cheeks.", "/beards/balbo_beard.png"),
+    ("Full Tapered Beard", 25, "150.00", "Dense full beard sculpted into a sharp V-taper with blended sideburns and razor finish.", "/beards/full_tapered_beard.jpg"),
+]
+
+
+async def ensure_beard_services(session) -> None:
+    existing_names = set(
+        (await session.scalars(select(Service.name).where(Service.category == "Beard"))).all()
+    )
+    missing = [
+        Service(
+            name=name,
+            duration_minutes=duration,
+            price=price,
+            description=description,
+            image_url=image_url,
+            category="Beard",
+            is_active=True,
+        )
+        for name, duration, price, description, image_url in BEARD_SERVICES
+        if name not in existing_names
+    ]
+    if missing:
+        session.add_all(missing)
+        await session.commit()
+
+
 STAFF = [
     ("Aarav", "+919800001001", "Sharp fades, calm chair, detail-obsessed finish."),
     ("Rehan", "+919800001002", "Textured cuts, beards, and easy conversation."),
@@ -57,12 +88,25 @@ async def seed() -> None:
     async with AsyncSessionLocal() as session:
         existing_service = await session.scalar(select(Service).limit(1))
         if existing_service is not None:
+            await ensure_beard_services(session)
             return
 
         services = [
             Service(name=name, duration_minutes=duration, price=price, description=description)
             for name, duration, price, description in SERVICES
         ]
+        services.extend(
+            Service(
+                name=name,
+                duration_minutes=duration,
+                price=price,
+                description=description,
+                image_url=image_url,
+                category="Beard",
+                is_active=True,
+            )
+            for name, duration, price, description, image_url in BEARD_SERVICES
+        )
         session.add_all(services)
         await session.flush()
 

@@ -107,6 +107,9 @@ export type Appointment = {
   };
   staff_id: string;
   service: Service;
+  services?: Service[];
+  total_price?: string;
+  total_duration_minutes?: number;
   start_time: string;
   end_time: string;
   status: AppointmentStatus;
@@ -119,6 +122,7 @@ export type BookingPayload = {
   name: string;
   phone: string;
   service_id?: string;
+  service_ids?: string[];
   staff_id: string;
   start_time: string;
   notes?: string;
@@ -335,7 +339,98 @@ export const mockServices: Service[] = [
     category: "Textured & Crops",
     tags: ["Taper Fade", "Messy Top", "Textured"],
   },
+  // Beard Grooming & Styling Section (₹100–₹150)
+  {
+    id: "00000000-0000-4000-8000-000000000101",
+    name: "Short Stubble",
+    duration_minutes: 15,
+    price: "100.00",
+    description: "Clean, even short stubble trim with crisp neckline and cheek line detailing.",
+    is_active: true,
+    image_url: "/beards/short_stubble.png",
+    category: "Beard",
+    tags: ["Stubble", "Clean", "Quick"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000102",
+    name: "Goatee / Circle Beard",
+    duration_minutes: 20,
+    price: "120.00",
+    description: "Classic sculpted goatee and connected mustache with sharp razor edging.",
+    is_active: true,
+    image_url: "/beards/goatee.jpg",
+    category: "Beard",
+    tags: ["Goatee", "Sculpted", "Sharp"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000103",
+    name: "Corporate Beard",
+    duration_minutes: 20,
+    price: "130.00",
+    description: "Neat, tapered short boxed beard shaped cleanly along the jawline and cheeks.",
+    is_active: true,
+    image_url: "/beards/corporate_beard.jpg",
+    category: "Beard",
+    tags: ["Boxed", "Corporate", "Lineup"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000104",
+    name: "Balbo Beard",
+    duration_minutes: 25,
+    price: "140.00",
+    description: "Disconnected trimmed mustache paired with a contoured chin beard and smooth cheeks.",
+    is_active: true,
+    image_url: "/beards/balbo_beard.png",
+    category: "Beard",
+    tags: ["Balbo", "Styled", "Contour"],
+  },
+  {
+    id: "00000000-0000-4000-8000-000000000105",
+    name: "Full Tapered Beard",
+    duration_minutes: 25,
+    price: "150.00",
+    description: "Dense full beard sculpted into a sharp V-taper with blended sideburns and razor finish.",
+    is_active: true,
+    image_url: "/beards/full_tapered_beard.jpg",
+    category: "Beard",
+    tags: ["Full Beard", "Tapered", "Volume"],
+  },
 ];
+
+export function isBeardService(service: Service): boolean {
+  return (service.category ?? "").trim().toLowerCase() === "beard";
+}
+
+export function getAppointmentServices(appt: Appointment): Service[] {
+  if (appt.services && appt.services.length > 0) {
+    return appt.services;
+  }
+  return appt.service ? [appt.service] : [];
+}
+
+export function getAppointmentTitle(appt: Appointment): string {
+  const list = getAppointmentServices(appt);
+  if (list.length === 0) return "Service";
+  return list.map((s) => s.name).join(" + ");
+}
+
+export function getAppointmentPrice(appt: Appointment): number {
+  if (appt.total_price !== undefined && appt.total_price !== null) {
+    const parsed = Number(appt.total_price);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  const list = getAppointmentServices(appt);
+  return list.reduce((sum, s) => sum + Number(s.price || 0), 0);
+}
+
+export function getAppointmentDuration(appt: Appointment): number {
+  if (appt.total_duration_minutes && appt.total_duration_minutes > 0) {
+    return appt.total_duration_minutes;
+  }
+  const list = getAppointmentServices(appt);
+  const sum = list.reduce((acc, s) => acc + (s.duration_minutes || 0), 0);
+  return sum > 0 ? sum : 30;
+}
 
 // Special placeholder service for walk-in customers (barber sets busy manually)
 export const WALK_IN_SERVICE: Service = {
@@ -1073,6 +1168,7 @@ export function calculateAvailableSlots(
   staffId: string,
   serviceId: string,
   date: string,
+  durationMinutesOverride?: number,
 ): AvailabilitySlot[] {
   const currentServices = loadCustomServices();
   const selectedService =
@@ -1080,7 +1176,9 @@ export function calculateAvailableSlots(
     ?? (serviceId === CONSULTATION_SERVICE.id ? CONSULTATION_SERVICE : null)
     ?? (serviceId === WALK_IN_SERVICE.id ? WALK_IN_SERVICE : null)
     ?? currentServices[0];
-  const duration = selectedService?.duration_minutes || 30;
+  const duration = durationMinutesOverride && durationMinutesOverride > 0
+    ? durationMinutesOverride
+    : (selectedService?.duration_minutes || 30);
 
   const settings = loadSettings();
   // Check if shop is closed on this date
@@ -1144,26 +1242,27 @@ export function calculateAvailableSlots(
     });
   };
 
-  const seenStarts = new Set<number>();
   if (date === todayStr) {
+    // Step dynamically from current IST time (rounded up to next 5-min mark)
+    // so every subsequent slot stays spaced by `slotInterval` (default 30 min).
     const rem = currentISTTotalMinutes % 5;
-    const immediateStart = currentISTTotalMinutes + (rem !== 0 ? 5 - rem : 5);
-    const immediateEnd = immediateStart + duration;
-    if (isSlotFree(immediateStart, immediateEnd)) {
-      pushSlot(immediateStart, immediateEnd);
-      seenStarts.add(immediateStart);
+    let currentMin = currentISTTotalMinutes + (rem !== 0 ? 5 - rem : 5);
+    while (currentMin + duration <= shopEndMin) {
+      const slotEnd = currentMin + duration;
+      if (isSlotFree(currentMin, slotEnd)) {
+        pushSlot(currentMin, slotEnd);
+      }
+      currentMin += slotInterval;
     }
-  }
-
-  let currentMin = shopStartMin;
-  while (currentMin + duration <= shopEndMin) {
-    const slotStart = currentMin;
-    const slotEnd = currentMin + duration;
-    if (!seenStarts.has(slotStart) && isSlotFree(slotStart, slotEnd)) {
-      pushSlot(slotStart, slotEnd);
-      seenStarts.add(slotStart);
+  } else {
+    let currentMin = shopStartMin;
+    while (currentMin + duration <= shopEndMin) {
+      const slotEnd = currentMin + duration;
+      if (isSlotFree(currentMin, slotEnd)) {
+        pushSlot(currentMin, slotEnd);
+      }
+      currentMin += slotInterval;
     }
-    currentMin += slotInterval;
   }
 
   return slots;
@@ -1210,8 +1309,25 @@ export function calculateStaffTimelineFromAppointments(
   customSettings?: ShopSettings,
 ): StaffTimeline {
   const settings = customSettings ?? loadSettings();
+  const blockingAppointments = appointments.filter(
+    (a) => a.staff_id === staff.id && a.status !== "DECLINED" && a.status !== "CANCELLED",
+  );
+
+  const buildAppointmentOnlySlots = (appts: Appointment[]): TimelineSlot[] =>
+    appts
+      .slice()
+      .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
+      .map((appt) => ({
+        start_time: appt.start_time,
+        end_time: appt.end_time,
+        status: appt.status === "COMPLETED" ? "completed" : "booked",
+        appointment: appt,
+      }));
+
+  // When the shop is closed (including closed early), don't generate new open slots,
+  // but keep existing non-cancelled bookings visible so barbers and the owner can monitor them.
   if (!settings.is_shop_open || !settings.shop_opened_at || !settings.effective_close_at) {
-    return { staff, date, slots: [] };
+    return { staff, date, slots: buildAppointmentOnlySlots(blockingAppointments) };
   }
 
   const nowMs = Date.now();
@@ -1225,20 +1341,17 @@ export function calculateStaffTimelineFromAppointments(
     ? new Date(settings.planned_close_at).getTime()
     : nowMs + 12 * 60 * 60 * 1000;
   if (Number.isNaN(windowStartMs) || Number.isNaN(windowEndMs) || windowStartMs >= windowEndMs) {
-    return { staff, date, slots: [] };
+    return { staff, date, slots: buildAppointmentOnlySlots(blockingAppointments) };
   }
 
   const istOffsetMs = 5.5 * 60 * 60 * 1000;
   const dayStartMs = new Date(`${date}T00:00:00+05:30`).getTime();
 
-  const blockingAppointments = appointments.filter(
-    (a) => a.staff_id === staff.id && a.status !== "DECLINED" && a.status !== "CANCELLED",
-  );
-
   const lunchStart = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.start_time) : -1;
   const lunchEnd = settings.lunch_break?.enabled ? parseTimeToMinutes(settings.lunch_break.end_time) : -1;
 
   const slots: TimelineSlot[] = [];
+  const matchedAppointmentIds = new Set<string>();
   let cursorMs = dayStartMs;
   while (cursorMs < windowStartMs) {
     cursorMs += stepMs;
@@ -1257,6 +1370,7 @@ export function calculateStaffTimelineFromAppointments(
       const aEndMs = new Date(appt.end_time).getTime();
       if (slotStartMs < aEndMs && slotEndMs > aStartMs) {
         matchingAppt = appt;
+        matchedAppointmentIds.add(appt.id);
         break;
       }
     }
@@ -1287,6 +1401,13 @@ export function calculateStaffTimelineFromAppointments(
     });
 
     cursorMs += stepMs;
+  }
+
+  // Ensure any pre-made bookings outside the current open window (e.g. close time moved earlier) remain visible
+  const unmatchedAppointments = blockingAppointments.filter((a) => !matchedAppointmentIds.has(a.id));
+  if (unmatchedAppointments.length > 0) {
+    slots.push(...buildAppointmentOnlySlots(unmatchedAppointments));
+    slots.sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
   }
 
   return { staff, date, slots };
@@ -1722,14 +1843,22 @@ export const api = {
       },
     ),
 
-  availability: (staffId: string, serviceId: string, date: string): Promise<AvailabilitySlot[]> => {
+  availability: (
+    staffId: string,
+    serviceId: string,
+    date: string,
+    durationMinutes?: number,
+  ): Promise<AvailabilitySlot[]> => {
     const query = new URLSearchParams({ staff_id: staffId, date });
     if (serviceId && serviceId !== CONSULTATION_SERVICE.id) {
       query.set("service_id", serviceId);
     }
+    if (durationMinutes && durationMinutes > 0) {
+      query.set("duration_minutes", String(durationMinutes));
+    }
     return withFallback(
       () => fetchJson<AvailabilitySlot[]>(`/availability?${query.toString()}`),
-      () => calculateAvailableSlots(staffId, serviceId, date),
+      () => calculateAvailableSlots(staffId, serviceId, date, durationMinutes),
     );
   },
 
@@ -1765,12 +1894,23 @@ export const api = {
         }),
       () => {
         const normalizedPhone = normalizeIndianMobileNumber(payload.phone);
-        const service = payload.service_id
-          ? (mockServices.find((s) => s.id === payload.service_id) ??
-            (payload.service_id === CONSULTATION_SERVICE.id ? CONSULTATION_SERVICE : mockServices[0]))
-          : CONSULTATION_SERVICE;
+        const allServices = loadCustomServices();
+        const requestedIds = payload.service_ids && payload.service_ids.length > 0
+          ? payload.service_ids
+          : (payload.service_id ? [payload.service_id] : []);
+        const selectedServices = requestedIds
+          .map((id) =>
+            allServices.find((s) => s.id === id) ??
+            mockServices.find((s) => s.id === id) ??
+            (id === CONSULTATION_SERVICE.id ? CONSULTATION_SERVICE : undefined),
+          )
+          .filter((s): s is Service => Boolean(s));
+        const finalServices = selectedServices.length > 0 ? selectedServices : [CONSULTATION_SERVICE];
+        const service = finalServices[0];
+        const totalDuration = finalServices.reduce((sum, s) => sum + s.duration_minutes, 0);
+        const totalPrice = finalServices.reduce((sum, s) => sum + Number(s.price), 0).toFixed(2);
         const startDate = new Date(payload.start_time);
-        const endDate = new Date(startDate.getTime() + service.duration_minutes * 60000);
+        const endDate = new Date(startDate.getTime() + totalDuration * 60000);
 
         const store = loadStore();
 
@@ -1814,6 +1954,9 @@ export const api = {
           },
           staff_id: payload.staff_id,
           service,
+          services: finalServices,
+          total_price: totalPrice,
+          total_duration_minutes: totalDuration,
           start_time: payload.start_time,
           end_time: endDate.toISOString(),
           status: "PENDING",
@@ -1971,7 +2114,18 @@ export function formatTime(value: string) {
     timeZone: "Asia/Kolkata",
     hour: "numeric",
     minute: "2-digit",
+    hour12: true,
   }).format(new Date(value));
+}
+
+export function formatTimeHHMM(value: string) {
+  const [hoursStr, minutesStr] = value.split(":");
+  const hours = Number(hoursStr);
+  const minutes = Number(minutesStr);
+  if (Number.isNaN(hours) || Number.isNaN(minutes)) return value;
+  const period = hours >= 12 ? "PM" : "AM";
+  const hour12 = hours % 12 || 12;
+  return `${hour12}:${String(minutes).padStart(2, "0")} ${period}`;
 }
 
 export function formatDateTime(value: string) {
@@ -1981,6 +2135,7 @@ export function formatDateTime(value: string) {
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    hour12: true,
   }).format(new Date(value));
 }
 
