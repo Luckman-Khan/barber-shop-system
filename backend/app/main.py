@@ -40,7 +40,32 @@ async def lifespan(_: FastAPI):
                 "ADD COLUMN IF NOT EXISTS shop_closed_at TIMESTAMPTZ, "
                 "ADD COLUMN IF NOT EXISTS planned_close_at TIMESTAMPTZ, "
                 "ADD COLUMN IF NOT EXISTS buffer_minutes INTEGER NOT NULL DEFAULT 0, "
-                "ADD COLUMN IF NOT EXISTS pending_expiry_minutes INTEGER NOT NULL DEFAULT 10"
+                "ADD COLUMN IF NOT EXISTS pending_expiry_minutes INTEGER NOT NULL DEFAULT 10, "
+                "ADD COLUMN IF NOT EXISTS require_google_for_booking BOOLEAN NOT NULL DEFAULT TRUE"
+            )
+        )
+        # Queue mode: allow multiple PENDING requests per slot; only CONFIRMED/COMPLETED block overlaps.
+        await conn.execute(
+            text(
+                """
+                DO $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1 FROM pg_constraint
+                        WHERE conname = 'no_overlapping_staff_appointments'
+                          AND pg_get_constraintdef(oid) LIKE '%PENDING%'
+                    ) THEN
+                        ALTER TABLE appointments DROP CONSTRAINT no_overlapping_staff_appointments;
+                        ALTER TABLE appointments
+                        ADD CONSTRAINT no_overlapping_staff_appointments
+                        EXCLUDE USING gist (
+                            staff_id WITH =,
+                            tstzrange(start_time, end_time, '[)') WITH &&
+                        )
+                        WHERE (status IN ('CONFIRMED', 'COMPLETED'));
+                    END IF;
+                END $$;
+                """
             )
         )
         await conn.execute(

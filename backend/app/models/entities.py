@@ -155,6 +155,7 @@ class ShopSettingsModel(Base):
     slot_duration_minutes: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
     buffer_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     pending_expiry_minutes: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    require_google_for_booking: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     shop_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     shop_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     planned_close_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

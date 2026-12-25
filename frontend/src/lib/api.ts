@@ -78,6 +78,7 @@ export type ShopSettings = {
   slot_duration_minutes: number;
   buffer_minutes?: number;
   pending_expiry_minutes?: number;
+  require_google_for_booking?: boolean;
   is_shop_open?: boolean;
   shop_opened_at?: string | null;
   effective_close_at?: string | null;
@@ -98,6 +99,7 @@ export const defaultShopSettings: ShopSettings = {
   slot_duration_minutes: 30,
   buffer_minutes: 0,
   pending_expiry_minutes: 10,
+  require_google_for_booking: true,
   is_shop_open: false,
   shop_opened_at: null,
   effective_close_at: null,
@@ -984,8 +986,14 @@ export function setAuthenticatedSession(user: AuthUser, accessToken?: string) {
     } else {
       window.sessionStorage.removeItem("barber_admin_token");
     }
+    window.sessionStorage.removeItem("barber_customer_token");
   } else {
     window.sessionStorage.removeItem("barber_admin_token");
+    if (accessToken) {
+      window.sessionStorage.setItem("barber_customer_token", accessToken);
+    } else {
+      window.sessionStorage.removeItem("barber_customer_token");
+    }
   }
   window.dispatchEvent(new CustomEvent("barber_auth_updated", { detail: user }));
 }
@@ -996,7 +1004,9 @@ export function setAuthUser(user: AuthUser) {
 
 export function logoutUser() {
   if (typeof window === "undefined") return;
-  const token = window.sessionStorage.getItem("barber_admin_token");
+  const token =
+    window.sessionStorage.getItem("barber_admin_token") ??
+    window.sessionStorage.getItem("barber_customer_token");
   if (token && !token.startsWith("mock_jwt_token_")) {
     void fetch(`${API_URL}/auth/logout`, {
       method: "POST",
@@ -1007,6 +1017,7 @@ export function logoutUser() {
   }
   window.sessionStorage.removeItem(AUTH_KEY);
   window.sessionStorage.removeItem("barber_admin_token");
+  window.sessionStorage.removeItem("barber_customer_token");
   window.dispatchEvent(new CustomEvent("barber_auth_updated", { detail: null }));
 }
 
@@ -1214,6 +1225,14 @@ function authHeaders(): HeadersInit {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+function customerAuthHeaders(): HeadersInit {
+  if (typeof window === "undefined") return {};
+  const token =
+    window.sessionStorage.getItem("barber_customer_token") ??
+    window.sessionStorage.getItem("barber_admin_token");
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function withAuthFallback<T>(request: () => Promise<T>, fallback: () => T): Promise<T> {
   if (!USE_MOCKS) {
     return request();
@@ -1278,10 +1297,10 @@ export function calculateAvailableSlots(
   const shopEndMin = parseTimeToMinutes(settings.close_time || "19:00");
   const slotInterval = settings.slot_duration_minutes || 30;
 
-  // Active blocking appointments for this staff on this date
+  // Active blocking appointments for this staff on this date (queue mode: PENDING does not block)
   const blockingAppointments = store.filter((a) => {
     if (a.staff_id !== staffId) return false;
-    if (a.status === "DECLINED" || a.status === "CANCELLED") return false;
+    if (a.status !== "CONFIRMED" && a.status !== "COMPLETED") return false;
     const aDate = getISTDateString(new Date(a.start_time));
     return aDate === date;
   });
@@ -1434,6 +1453,7 @@ export function calculateStaffTimelineFromAppointments(
   const slots: TimelineSlot[] = buildAppointmentOnlySlots(blockingAppointments);
 
   const busyAll = blockingAppointments
+    .filter((appt) => appt.status === "CONFIRMED" || appt.status === "COMPLETED")
     .map((appt) => ({
       start: new Date(appt.start_time).getTime(),
       end: new Date(appt.end_time).getTime(),
@@ -2031,6 +2051,7 @@ export const api = {
       () =>
         fetchJson<Appointment>("/appointments/book", {
           method: "POST",
+          headers: customerAuthHeaders(),
           body: JSON.stringify(payload),
         }),
       () => {
@@ -2067,10 +2088,10 @@ export const api = {
           );
         }
 
-        // Check if slot is already occupied
+        // Queue mode: only CONFIRMED or COMPLETED appointments block overlaps
         const conflict = store.find((a) => {
           if (a.staff_id !== payload.staff_id) return false;
-          if (a.status === "DECLINED" || a.status === "CANCELLED") return false;
+          if (a.status !== "CONFIRMED" && a.status !== "COMPLETED") return false;
           const aStart = new Date(a.start_time).getTime();
           const aEnd = new Date(a.end_time).getTime();
           return startDate.getTime() < aEnd && endDate.getTime() > aStart;
@@ -2113,6 +2134,11 @@ export const api = {
       },
     ),
 
+  myAppointments: (): Promise<Appointment[]> =>
+    fetchJson<Appointment[]>("/customer/my-appointments", {
+      headers: customerAuthHeaders(),
+    }),
+
   customerAppointments: (phoneNumber: string): Promise<Appointment[]> => {
     const deviceIds = getDeviceBookingIds();
     if (deviceIds.length === 0) return Promise.resolve([]);
@@ -2137,14 +2163,21 @@ export const api = {
     );
   },
 
-  cancelCustomerAppointment: (id: string, phoneNumber: string): Promise<Appointment> =>
+  cancelCustomerAppointment: (id: string, phoneNumber?: string): Promise<Appointment> =>
     withFallback(
       () => {
         const customerToken = getCustomerBookingToken(id);
+        const headers = customerAuthHeaders();
+        const hasAuth = Object.keys(headers).length > 0;
         return fetchJson<Appointment>(`/appointments/${id}/cancel`, {
           method: "POST",
+          headers,
           body: JSON.stringify({
-            phone_number: normalizeIndianMobileNumber(phoneNumber),
+            ...(!hasAuth && phoneNumber
+              ? { phone_number: normalizeIndianMobileNumber(phoneNumber) }
+              : phoneNumber && !phoneNumber.startsWith("google-")
+                ? { phone_number: normalizeIndianMobileNumber(phoneNumber) }
+                : {}),
             ...(customerToken ? { customer_token: customerToken } : {}),
           }),
         });

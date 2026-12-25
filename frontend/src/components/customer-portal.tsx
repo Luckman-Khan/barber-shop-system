@@ -45,20 +45,26 @@ export function CustomerPortal() {
     const activeUser = getAuthUser();
     setUser(activeUser);
 
-    const activePhone = activeUser?.phone_number ?? getLastCustomerPhone() ?? "";
-    setLookupPhone(activePhone);
-    if (activePhone) {
-      try {
-        const [list, staff] = await Promise.all([
-          api.customerAppointments(activePhone),
-          api.staff(),
-        ]);
-        setAppointments(list);
-        setStaffList(staff);
-      } catch {
-        setAppointments([]);
-      }
-    } else {
+    const savedPhone = getLastCustomerPhone() ?? "";
+    const isGoogleCustomer = Boolean(activeUser && activeUser.role === "CUSTOMER");
+    const displayPhone =
+      activeUser?.phone_number && !activeUser.phone_number.startsWith("google-")
+        ? activeUser.phone_number
+        : savedPhone;
+    setLookupPhone(displayPhone);
+
+    try {
+      const [list, staff] = await Promise.all([
+        isGoogleCustomer
+          ? api.myAppointments()
+          : displayPhone
+            ? api.customerAppointments(displayPhone)
+            : Promise.resolve([]),
+        api.staff(),
+      ]);
+      setAppointments(list);
+      setStaffList(staff);
+    } catch {
       setAppointments([]);
     }
   };
@@ -80,12 +86,14 @@ export function CustomerPortal() {
 
   const handleCancelAppointment = async (appointmentId: string) => {
     try {
-      const phone = lookupPhone || getLastCustomerPhone() || "";
+      const phone = user?.role === "CUSTOMER"
+        ? (lookupPhone && !lookupPhone.startsWith("google-") ? lookupPhone : undefined)
+        : (lookupPhone || getLastCustomerPhone() || "");
       await api.cancelCustomerAppointment(appointmentId, phone);
       setActionNotice("Appointment cancelled successfully.");
       await loadCustomerData();
-    } catch {
-      setActionNotice("Failed to cancel appointment.");
+    } catch (err) {
+      setActionNotice(err instanceof Error ? err.message : "Failed to cancel appointment.");
     }
   };
 
@@ -140,9 +148,11 @@ export function CustomerPortal() {
             My Haircut Appointments
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
-            {lookupPhone
-              ? <>Bookings made on this device for <strong className="text-zinc-200 font-mono">{lookupPhone}</strong></>
-              : "Bookings you make on this device will appear here automatically."}
+            {user?.role === "CUSTOMER"
+              ? <>Signed in as <strong className="text-zinc-200">{user.email ?? user.name}</strong> — synced across all your devices.</>
+              : lookupPhone
+                ? <>Bookings made on this device for <strong className="text-zinc-200 font-mono">{lookupPhone}</strong></>
+                : "Bookings you make on this device will appear here automatically."}
           </p>
         </div>
 

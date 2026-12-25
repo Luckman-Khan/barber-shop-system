@@ -39,6 +39,7 @@ import {
   getAppointmentDuration,
   getAppointmentPrice,
   getAppointmentTitle,
+  getAuthUser,
   getAvailableDateOptions,
   getLastCustomerPhone,
   getRestoredActiveBooking,
@@ -54,6 +55,7 @@ import {
   saveCustomerSession,
   sendBrowserNotification,
   type Appointment,
+  type AuthUser,
   type RealtimeEvent,
   type Service,
 } from "@/lib/api";
@@ -63,6 +65,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
 import { BarberAvatar } from "@/components/ui/barber-avatar";
+import { GoogleSignInButton } from "@/components/google-sign-in-button";
 
 const steps = [
   { label: "Services", icon: Scissors },
@@ -114,16 +117,34 @@ export function CustomerBooking() {
   const [appointment, setAppointment] = useState<Appointment | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [customerMode, setCustomerMode] = useState<boolean>(false);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
 
-  // Restore active booking, customer mode & remembered phone after browser refresh
+  // Restore active booking, auth user, customer mode & remembered phone after browser refresh
   useEffect(() => {
     setCustomerMode(isCustomerMode());
+    const syncAuth = () => {
+      const current = getAuthUser();
+      setAuthUser(current);
+      if (current?.role === "CUSTOMER") {
+        setCustomer((prev) => ({
+          ...prev,
+          name: prev.name || current.name || "",
+          phone:
+            prev.phone ||
+            (current.phone_number && !current.phone_number.startsWith("google-")
+              ? current.phone_number
+              : ""),
+        }));
+      }
+    };
+    syncAuth();
     const handleCustomerMode = () => setCustomerMode(isCustomerMode());
     window.addEventListener("barber_customer_mode_updated", handleCustomerMode);
+    window.addEventListener("barber_auth_updated", syncAuth);
 
     const savedPhone = getLastCustomerPhone();
     if (savedPhone) {
-      setCustomer((prev) => ({ ...prev, phone: savedPhone }));
+      setCustomer((prev) => ({ ...prev, phone: prev.phone || savedPhone }));
     }
     if (!paramTime) {
       const restored = getRestoredActiveBooking();
@@ -134,6 +155,7 @@ export function CustomerBooking() {
     }
     return () => {
       window.removeEventListener("barber_customer_mode_updated", handleCustomerMode);
+      window.removeEventListener("barber_auth_updated", syncAuth);
     };
   }, [paramTime]);
 
@@ -173,7 +195,10 @@ export function CustomerBooking() {
       appointment.status === "PENDING"
         ? setInterval(async () => {
             try {
-              const list = await api.customerAppointments(appointment.customer.phone_number);
+              const authUser = typeof window !== "undefined" ? window.sessionStorage.getItem("barber_customer_token") : null;
+              const list = authUser
+                ? await api.myAppointments()
+                : await api.customerAppointments(appointment.customer.phone_number);
               const latest = list.find((a) => a.id === appointment.id);
               if (latest && latest.status !== appointment.status) {
                 setAppointment(latest);
@@ -1146,6 +1171,35 @@ export function CustomerBooking() {
               </CardContent>
             </Card>
 
+            {/* Google Sign-In Gate (when required by shop settings) */}
+            {shopSettings.require_google_for_booking !== false && authUser?.role !== "CUSTOMER" && (
+              <div className="p-5 rounded-2xl border border-orange-500/40 bg-orange-500/10 space-y-3 text-center">
+                <div className="flex items-center justify-center gap-2 text-sm font-bold text-orange-200">
+                  <Lock className="h-4 w-4 text-orange-400" />
+                  <span>Sign in with Google to Confirm Booking</span>
+                </div>
+                <p className="text-xs text-zinc-300 max-w-md mx-auto">
+                  We verify bookings with Google to stop fake/spam slots and sync your appointment across all your devices.
+                </p>
+                <GoogleSignInButton
+                  onSuccess={(signedIn) => {
+                    setAuthUser(signedIn);
+                    setErrorMessage(null);
+                    setCustomer((prev) => ({
+                      ...prev,
+                      name: prev.name || signedIn.name || "",
+                      phone:
+                        prev.phone ||
+                        (signedIn.phone_number && !signedIn.phone_number.startsWith("google-")
+                          ? signedIn.phone_number
+                          : ""),
+                    }));
+                  }}
+                  onError={(msg) => setErrorMessage(msg)}
+                />
+              </div>
+            )}
+
             {/* Input Details */}
             <div className="space-y-4 bg-zinc-900/50 p-5 rounded-2xl border border-zinc-800">
               <div>
@@ -1191,8 +1245,13 @@ export function CustomerBooking() {
 
               <Button
                 onClick={submitBooking}
-                disabled={booking.isPending || !customer.name.trim() || !customer.phone.trim()}
-                className="bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-sm px-7 h-11 shadow-lg shadow-orange-500/25"
+                disabled={
+                  booking.isPending ||
+                  !customer.name.trim() ||
+                  !customer.phone.trim() ||
+                  (shopSettings.require_google_for_booking !== false && authUser?.role !== "CUSTOMER")
+                }
+                className="bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-sm px-7 h-11 shadow-lg shadow-orange-500/25 disabled:opacity-50"
               >
                 {booking.isPending ? (
                   <>

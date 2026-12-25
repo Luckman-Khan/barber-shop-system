@@ -1186,6 +1186,9 @@ export function Dashboard() {
                 {isOwner ? "Barber Action Required" : "Action Required"}
               </Badge>
             </div>
+            <p className="text-[11px] text-amber-200/80">
+              Queue mode active: unaccepted requests don&apos;t block the slot. First request you accept wins — overlapping requests are automatically declined.
+            </p>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {pending.map((appt) => {

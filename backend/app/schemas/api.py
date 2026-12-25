@@ -212,12 +212,14 @@ class ManualBusyCreate(BaseModel):
 
 
 class CustomerCancelRequest(BaseModel):
-    phone_number: str = Field(min_length=10, max_length=32)
+    phone_number: str | None = Field(default=None, min_length=10, max_length=32)
     customer_token: str | None = Field(default=None, max_length=128)
 
     @field_validator("phone_number")
     @classmethod
-    def validate_indian_mobile_number(cls, value: str) -> str:
+    def validate_indian_mobile_number(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
         return normalize_indian_mobile_number(value)
 
 
@@ -319,6 +321,7 @@ class ShopSettingsSchema(BaseModel):
     slot_duration_minutes: int = Field(default=30, ge=5, le=120)
     buffer_minutes: int = Field(default=0, ge=0, le=60)
     pending_expiry_minutes: int = Field(default=10, ge=1, le=120)
+    require_google_for_booking: bool = True
     is_shop_open: bool = False
     shop_opened_at: datetime | None = None
     effective_close_at: datetime | None = None

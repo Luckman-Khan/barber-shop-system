@@ -13,8 +13,9 @@ from app.models.enums import AppointmentStatus
 IST = ZoneInfo("Asia/Kolkata")
 MAX_BOOKING_DAYS = 0  # Today only
 PENDING_EXPIRY_MINUTES = 10
+# Queue mode: multiple PENDING requests can share a slot;
+# only CONFIRMED and COMPLETED appointments block availability.
 BLOCKING_STATUSES = (
-    AppointmentStatus.PENDING,
     AppointmentStatus.CONFIRMED,
     AppointmentStatus.COMPLETED,
 )
@@ -202,17 +203,9 @@ async def expire_stale_pending_appointments(
 
 
 def active_blocking_filter(now_utc: datetime, expiry_minutes: int):
-    """Filter used by read-only queries to ignore stale PENDING bookings without writing."""
-    from sqlalchemy import and_, or_
-
-    cutoff = now_utc - timedelta(minutes=max(1, expiry_minutes))
-    return or_(
-        Appointment.status.in_((AppointmentStatus.CONFIRMED, AppointmentStatus.COMPLETED)),
-        and_(
-            Appointment.status == AppointmentStatus.PENDING,
-            Appointment.created_at >= cutoff,
-        ),
-    )
+    """Queue mode: only CONFIRMED and COMPLETED bookings block open slots."""
+    del now_utc, expiry_minutes
+    return Appointment.status.in_(BLOCKING_STATUSES)
 
 
 def appointment_overlap_query(
@@ -295,12 +288,17 @@ def build_staff_timeline_slots(
     if not is_open or opened_at is None or effective_close is None:
         return result
 
+    # Only CONFIRMED and COMPLETED appointments consume chair time and block free gaps.
+    # Active PENDING requests are still displayed on the timeline for barber visibility.
+    confirmed_appts = [
+        a for a in active_appts if a.status in (AppointmentStatus.CONFIRMED, AppointmentStatus.COMPLETED)
+    ]
     blockers = [
         TimeRange(
             ensure_utc(a.start_time) - buffer_td,
             ensure_utc(a.end_time) + buffer_td,
         )
-        for a in active_appts
+        for a in confirmed_appts
     ]
     if shop_settings.lunch_enabled:
         lunch_start_t = parse_hhmm(shop_settings.lunch_start, time(13, 0))

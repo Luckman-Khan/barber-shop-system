@@ -15,7 +15,13 @@ from app.core.config import get_settings
 from app.core.events import event_hub
 from app.core.google_auth import verify_google_id_token
 from app.core.rate_limit import rate_limit, rate_limiter
-from app.core.security import create_access_token, hash_pin, require_roles, verify_pin
+from app.core.security import (
+    create_access_token,
+    get_optional_current_user,
+    hash_pin,
+    require_roles,
+    verify_pin,
+)
 from app.db.session import get_db
 from app.models.entities import Appointment, Service, ShopSettingsModel, StaffProfile, StaffSchedule, User
 from app.models.enums import AppointmentStatus, UserRole
@@ -102,6 +108,7 @@ def _serialize_shop_settings(settings: ShopSettingsModel) -> ShopSettingsSchema:
         slot_duration_minutes=settings.slot_duration_minutes,
         buffer_minutes=settings.buffer_minutes or 0,
         pending_expiry_minutes=settings.pending_expiry_minutes or 10,
+        require_google_for_booking=bool(settings.require_google_for_booking),
         is_shop_open=is_open,
         shop_opened_at=opened_at,
         effective_close_at=effective_close,
@@ -147,6 +154,7 @@ async def update_shop_settings(
     settings.slot_duration_minutes = payload.slot_duration_minutes
     settings.buffer_minutes = payload.buffer_minutes
     settings.pending_expiry_minutes = payload.pending_expiry_minutes
+    settings.require_google_for_booking = payload.require_google_for_booking
     await db.commit()
     await event_hub.publish("shop_status_changed")
     return _serialize_shop_settings(settings)
@@ -257,6 +265,7 @@ async def get_availability(
 async def book_appointment(
     payload: BookingCreate,
     background_tasks: BackgroundTasks,
+    current_user: User | None = Depends(get_optional_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> AppointmentRead:
     await rate_limiter.check(f"book_phone:{payload.phone}", limit=5, window_seconds=600)
@@ -268,6 +277,17 @@ async def book_appointment(
             status_code=400,
             detail="The shop is currently closed for bookings.",
         )
+
+    if shop_settings.require_google_for_booking:
+        if (
+            current_user is None
+            or current_user.role != UserRole.CUSTOMER
+            or not current_user.google_sub
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail="Please sign in with Google to book an appointment.",
+            )
 
     raw_service_ids = list(payload.service_ids or [])
     if not raw_service_ids and payload.service_id is not None:
@@ -307,21 +327,37 @@ async def book_appointment(
     await assert_booking_slot_available(
         db, staff_id=payload.staff_id, start_time=start_time, end_time=end_time
     )
-    customer = await db.scalar(
-        select(User).where(User.phone_number == payload.phone).with_for_update()
-    )
-    if customer is None:
-        customer = User(
-            name=payload.name.strip(),
-            phone_number=payload.phone.strip(),
-            role=UserRole.CUSTOMER,
+    if current_user is not None and current_user.role == UserRole.CUSTOMER:
+        customer = await db.scalar(
+            select(User).where(User.id == current_user.id).with_for_update()
         )
-        db.add(customer)
-        await db.flush()
+        assert customer is not None
+        customer.name = payload.name.strip() or customer.name
+        if customer.phone_number.startswith("google-"):
+            existing_phone_owner = await db.scalar(
+                select(User.id).where(
+                    User.phone_number == payload.phone.strip(),
+                    User.id != customer.id,
+                )
+            )
+            if existing_phone_owner is None:
+                customer.phone_number = payload.phone.strip()
     else:
-        if customer.role != UserRole.CUSTOMER:
-            raise HTTPException(status_code=400, detail="Use a customer phone number to make a booking")
-        customer.name = payload.name.strip()
+        customer = await db.scalar(
+            select(User).where(User.phone_number == payload.phone).with_for_update()
+        )
+        if customer is None:
+            customer = User(
+                name=payload.name.strip(),
+                phone_number=payload.phone.strip(),
+                role=UserRole.CUSTOMER,
+            )
+            db.add(customer)
+            await db.flush()
+        else:
+            if customer.role != UserRole.CUSTOMER:
+                raise HTTPException(status_code=400, detail="Use a customer phone number to make a booking")
+            customer.name = payload.name.strip()
 
     active_booking = await db.scalar(
         select(Appointment)
@@ -579,7 +615,27 @@ async def update_appointment_status(
         if now_utc < end_utc:
             # Free up remaining unused chair time while keeping a valid non-empty range
             appointment.end_time = max(now_utc, start_utc + timedelta(minutes=1))
-    await db.commit()
+    if payload.status == AppointmentStatus.CONFIRMED:
+        # Queue mode: first accepted booking wins; auto-decline all overlapping PENDING requests.
+        await db.execute(
+            update(Appointment)
+            .where(
+                Appointment.staff_id == appointment.staff_id,
+                Appointment.id != appointment.id,
+                Appointment.status == AppointmentStatus.PENDING,
+                Appointment.start_time < appointment.end_time,
+                Appointment.end_time > appointment.start_time,
+            )
+            .values(status=AppointmentStatus.DECLINED, action_token=None)
+        )
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="This time slot was already confirmed for another customer.",
+        ) from exc
     await event_hub.publish(
         "booking_updated",
         staff_id=str(appointment.staff_id),
@@ -702,6 +758,7 @@ async def device_bookings_lookup(
 async def cancel_customer_appointment(
     appointment_id: UUID,
     payload: CustomerCancelRequest,
+    current_user: User | None = Depends(get_optional_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Appointment:
     appointment = await db.scalar(
@@ -712,17 +769,19 @@ async def cancel_customer_appointment(
     )
     if appointment is None:
         raise HTTPException(status_code=404, detail="Appointment not found")
-    if appointment.customer.phone_number != payload.phone_number:
-        raise HTTPException(status_code=403, detail="Phone number does not match this appointment")
-    if appointment.cancel_token_hash:
-        provided = payload.customer_token or ""
-        if not provided or not hmac.compare_digest(
-            _hash_token(provided), appointment.cancel_token_hash
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail="Missing or invalid booking cancellation token.",
-            )
+    is_owner = current_user is not None and appointment.customer_id == current_user.id
+    if not is_owner:
+        if not payload.phone_number or appointment.customer.phone_number != payload.phone_number:
+            raise HTTPException(status_code=403, detail="Phone number does not match this appointment")
+        if appointment.cancel_token_hash:
+            provided = payload.customer_token or ""
+            if not provided or not hmac.compare_digest(
+                _hash_token(provided), appointment.cancel_token_hash
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Missing or invalid booking cancellation token.",
+                )
     if appointment.status not in {AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED}:
         raise HTTPException(status_code=400, detail="Only pending or confirmed appointments can be cancelled")
 
@@ -1321,7 +1380,26 @@ async def _apply_token_action(
         raise HTTPException(status_code=404, detail="Action link is invalid or already used")
     appointment.status = new_status
     appointment.action_token = None
-    await db.commit()
+    if new_status == AppointmentStatus.CONFIRMED:
+        await db.execute(
+            update(Appointment)
+            .where(
+                Appointment.staff_id == appointment.staff_id,
+                Appointment.id != appointment.id,
+                Appointment.status == AppointmentStatus.PENDING,
+                Appointment.start_time < appointment.end_time,
+                Appointment.end_time > appointment.start_time,
+            )
+            .values(status=AppointmentStatus.DECLINED, action_token=None)
+        )
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="This time slot was already confirmed for another customer.",
+        ) from exc
     return await _load_appointment(db, appointment.id)
 
 
