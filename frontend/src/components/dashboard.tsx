@@ -111,7 +111,15 @@ export function Dashboard() {
   const [barberSaving, setBarberSaving] = useState(false);
   const [barberRemovingId, setBarberRemovingId] = useState<string | null>(null);
   const [barberError, setBarberError] = useState<string | null>(null);
+  const [issuedBarberInvite, setIssuedBarberInvite] = useState<{ name: string; code: string } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
   const [cameraOpen, setCameraOpen] = useState(false);
+
+  useEffect(() => {
+    const ticker = setInterval(() => setNowTickMs(Date.now()), 30_000);
+    return () => clearInterval(ticker);
+  }, []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -300,8 +308,21 @@ export function Dashboard() {
     mutationFn: ({ id, status }: { id: string; status: AppointmentStatus }) =>
       api.updateAppointmentStatus(id, status),
     onSuccess: () => {
+      setActionError(null);
       queryClient.invalidateQueries({ queryKey: ["daily-schedule"] });
+      queryClient.invalidateQueries({ queryKey: ["server-timelines"] });
     },
+    onError: (err: Error) => {
+      setActionError(err.message || "Could not update appointment status.");
+    },
+  });
+
+  const serverTimelinesQuery = useQuery({
+    queryKey: ["server-timelines", selectedDate, currentUser?.id],
+    queryFn: () => api.serverStaffTimelines(selectedDate),
+    enabled: Boolean(currentUser && (currentUser.role === "ADMIN" || currentUser.role === "STAFF")),
+    refetchInterval: 30_000,
+    retry: false,
   });
 
   const allAppointments = schedule.data?.appointments ?? initialSchedule.appointments;
@@ -367,24 +388,41 @@ export function Dashboard() {
     mutation.mutate({ id: appointment.id, status });
   };
 
-  // Staff Timelines Calculation from live schedule appointments + dynamic shop settings
+  // Staff Timelines from unified server endpoint (with local fallback when offline)
   const staffTimelines = useMemo(() => {
     const slotStep = shopSettings.slot_duration_minutes || 30;
-    if (currentUser?.role === "STAFF") {
-      return currentStaffProfile
-        ? [calculateStaffTimelineFromAppointments(currentStaffProfile, selectedDate, appointments, slotStep, shopSettings)]
-        : [];
+    const targetStaff =
+      currentUser?.role === "STAFF"
+        ? (currentStaffProfile ? [currentStaffProfile] : [])
+        : effectiveFilter === "ALL"
+          ? activeStaffList
+          : activeStaffList.filter((s) => s.id === effectiveFilter);
+
+    const serverData = serverTimelinesQuery.data;
+    if (serverData && serverData.date === selectedDate && Array.isArray(serverData.timelines)) {
+      const apptById = new Map(allAppointments.map((a) => [a.id, a]));
+      return targetStaff.map((staff) => {
+        const match = serverData.timelines.find((t) => t.staff_id === staff.id);
+        if (!match) {
+          return calculateStaffTimelineFromAppointments(staff, selectedDate, allAppointments, slotStep, shopSettings);
+        }
+        return {
+          staff,
+          date: selectedDate,
+          slots: match.slots.map((slot) => ({
+            start_time: slot.start_time,
+            end_time: slot.end_time,
+            status: slot.status,
+            appointment: slot.appointment_id ? apptById.get(slot.appointment_id) : undefined,
+          })),
+        };
+      });
     }
 
-    const activeStaff =
-      effectiveFilter === "ALL"
-        ? activeStaffList
-        : activeStaffList.filter((s) => s.id === effectiveFilter);
-
-    return activeStaff.map((staff) =>
-      calculateStaffTimelineFromAppointments(staff, selectedDate, appointments, slotStep, shopSettings)
+    return targetStaff.map((staff) =>
+      calculateStaffTimelineFromAppointments(staff, selectedDate, allAppointments, slotStep, shopSettings)
     );
-  }, [selectedDate, effectiveFilter, currentUser, currentStaffProfile, activeStaffList, appointments, shopSettings]);
+  }, [selectedDate, effectiveFilter, currentUser, currentStaffProfile, activeStaffList, allAppointments, shopSettings, serverTimelinesQuery.data]);
 
   // Calculate per-staff summary metrics for Shop Owner tracking
   const staffTrackingOverview = useMemo(() => {
@@ -410,7 +448,7 @@ export function Dashboard() {
           : timeline.slots.filter((s) => s.status === "available").length;
 
       // Real-time live status: is this barber cutting hair right now or free?
-      const nowMs = Date.now();
+      const nowMs = nowTickMs;
       const activeCurrentAppt = staffAppts.find((a) => {
         if (a.status !== "CONFIRMED" && a.status !== "PENDING") return false;
         const aStart = new Date(a.start_time).getTime();
@@ -465,7 +503,7 @@ export function Dashboard() {
         liveState,
       };
     });
-  }, [selectedDate, currentUser, activeStaffList, allAppointments, shopSettings, isShopOpen]);
+  }, [selectedDate, currentUser, activeStaffList, allAppointments, shopSettings, isShopOpen, nowTickMs]);
 
   const getStatusBadge = (status: AppointmentStatus) => {
     switch (status) {
@@ -864,6 +902,14 @@ export function Dashboard() {
             <span>
               The shop is currently closed for new bookings. Existing non-cancelled bookings remain visible below so you can continue monitoring them.
             </span>
+          </div>
+        )}
+        {actionError && (
+          <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs flex items-center justify-between gap-2">
+            <span>{actionError}</span>
+            <button onClick={() => setActionError(null)} className="text-rose-300/70 hover:text-white">
+              Dismiss
+            </button>
           </div>
         )}
         {!isOwner && checkToggleError && (
@@ -1520,7 +1566,7 @@ export function Dashboard() {
                               )}
                             </>
                           ) : (
-                            <div className="text-right">
+                            <div className="flex flex-col items-end gap-1.5">
                               {appt.status === "CONFIRMED" ? (
                                 <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs py-1 px-2.5 font-medium">
                                   Confirmed by Barber
@@ -1537,6 +1583,18 @@ export function Dashboard() {
                                 <Badge variant="outline" className="border-zinc-800 text-zinc-500 text-xs py-1 px-2.5">
                                   {appt.status}
                                 </Badge>
+                              )}
+                              {(appt.status === "PENDING" || appt.status === "CONFIRMED") && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={mutation.isPending}
+                                  onClick={() => update(appt, "CANCELLED")}
+                                  className="h-7 px-2 text-[11px] text-rose-300 hover:bg-rose-950/40 hover:text-rose-200 gap-1"
+                                >
+                                  <Ban className="h-3 w-3" />
+                                  Force Cancel / No-Show
+                                </Button>
                               )}
                             </div>
                           )}
@@ -1801,13 +1859,16 @@ export function Dashboard() {
                   setBarberSaving(true);
                   setBarberError(null);
                   try {
-                    await api.createStaff({
+                    const created = await api.createStaff({
                       name: newBarberName.trim(),
                       phone_number: newBarberPhone.trim(),
                       email: newBarberEmail.trim() || undefined,
                       bio: newBarberBio.trim() || undefined,
                       photo_url: newBarberPhoto,
                     });
+                    if (created.invite_code) {
+                      setIssuedBarberInvite({ name: created.user.name, code: created.invite_code });
+                    }
                     setNewBarberName("");
                     setNewBarberPhone("");
                     setNewBarberEmail("");
@@ -1815,6 +1876,7 @@ export function Dashboard() {
                     setNewBarberPhoto(null);
                     await queryClient.invalidateQueries({ queryKey: ["staff"] });
                     await queryClient.invalidateQueries({ queryKey: ["daily-schedule"] });
+                    await queryClient.invalidateQueries({ queryKey: ["server-timelines"] });
                   } catch (err) {
                     setBarberError(err instanceof Error ? err.message : "Failed to add barber.");
                   } finally {
@@ -1826,6 +1888,25 @@ export function Dashboard() {
                 <h4 className="text-xs font-bold uppercase tracking-wider text-orange-400">
                   + Add New Barber
                 </h4>
+
+                {issuedBarberInvite && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-center justify-between gap-2">
+                    <span>
+                      One-time PIN invite code for <strong>{issuedBarberInvite.name}</strong>:{" "}
+                      <code className="ml-1 rounded bg-zinc-950 px-2 py-0.5 font-mono text-sm font-bold text-amber-300">
+                        {issuedBarberInvite.code}
+                      </code>{" "}
+                      (expires in 24h)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIssuedBarberInvite(null)}
+                      className="text-amber-300/70 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>

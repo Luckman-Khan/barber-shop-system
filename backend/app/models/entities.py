@@ -24,6 +24,8 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     pin_failed_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     pin_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pin_invite_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pin_invite_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     staff_profile: Mapped["StaffProfile | None"] = relationship(back_populates="user")
     appointments: Mapped[list["Appointment"]] = relationship(back_populates="customer")
@@ -115,6 +117,7 @@ class Appointment(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     action_token: Mapped[str | None] = mapped_column(
         String(64), unique=True, index=True, default=lambda: uuid4().hex
     )
+    cancel_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text)
 
     customer: Mapped[User] = relationship(back_populates="appointments", lazy="selectin")
@@ -150,6 +153,8 @@ class ShopSettingsModel(Base):
     lunch_start: Mapped[str] = mapped_column(String(8), default="13:00", nullable=False)
     lunch_end: Mapped[str] = mapped_column(String(8), default="13:30", nullable=False)
     slot_duration_minutes: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+    buffer_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pending_expiry_minutes: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
     shop_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     shop_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     planned_close_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

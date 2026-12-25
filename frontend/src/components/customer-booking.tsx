@@ -321,9 +321,10 @@ export function CustomerBooking() {
 
   // Availability slots from backend API using combined duration of all selected services
   const effectiveServiceId = currentServiceId || CONSULTATION_SERVICE.id;
+  const selectedServiceIds = selectedServices.map((s) => s.id);
   const availabilityQuery = useQuery({
-    queryKey: ["availability", currentStaffId, effectiveServiceId, selectedDate, totalDurationMinutes],
-    queryFn: () => api.availability(currentStaffId!, effectiveServiceId, selectedDate, totalDurationMinutes),
+    queryKey: ["availability", currentStaffId, effectiveServiceId, selectedDate, totalDurationMinutes, selectedServiceIds.join(",")],
+    queryFn: () => api.availability(currentStaffId!, effectiveServiceId, selectedDate, totalDurationMinutes, selectedServiceIds),
     enabled: Boolean(currentStaffId && selectedDate),
     refetchInterval: 30_000,
   });
@@ -358,7 +359,7 @@ export function CustomerBooking() {
   const booking = useMutation({
     mutationFn: api.book,
     onSuccess: (created) => {
-      saveCustomerSession(created.id, created.customer.phone_number);
+      saveCustomerSession(created.id, created.customer.phone_number, created.customer_token);
       setAppointment(created);
       setErrorMessage(null);
       setStep(4);

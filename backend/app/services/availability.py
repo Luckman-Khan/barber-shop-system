@@ -183,8 +183,13 @@ async def get_staff_or_404(db: AsyncSession, staff_id: UUID) -> StaffProfile:
     return staff
 
 
-async def expire_stale_pending_appointments(db: AsyncSession) -> int:
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=PENDING_EXPIRY_MINUTES)
+async def expire_stale_pending_appointments(
+    db: AsyncSession, expiry_minutes: int | None = None
+) -> int:
+    if expiry_minutes is None:
+        settings = await db.scalar(select(ShopSettingsModel).where(ShopSettingsModel.id == 1))
+        expiry_minutes = settings.pending_expiry_minutes if settings else PENDING_EXPIRY_MINUTES
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=max(1, expiry_minutes))
     result = await db.execute(
         update(Appointment)
         .where(
@@ -196,15 +201,133 @@ async def expire_stale_pending_appointments(db: AsyncSession) -> int:
     return result.rowcount or 0
 
 
+def active_blocking_filter(now_utc: datetime, expiry_minutes: int):
+    """Filter used by read-only queries to ignore stale PENDING bookings without writing."""
+    from sqlalchemy import and_, or_
+
+    cutoff = now_utc - timedelta(minutes=max(1, expiry_minutes))
+    return or_(
+        Appointment.status.in_((AppointmentStatus.CONFIRMED, AppointmentStatus.COMPLETED)),
+        and_(
+            Appointment.status == AppointmentStatus.PENDING,
+            Appointment.created_at >= cutoff,
+        ),
+    )
+
+
 def appointment_overlap_query(
-    staff_id: UUID, start_time: datetime, end_time: datetime
+    staff_id: UUID,
+    start_time: datetime,
+    end_time: datetime,
+    *,
+    now_utc: datetime | None = None,
+    expiry_minutes: int | None = None,
 ) -> Select[tuple[Appointment]]:
+    status_clause = (
+        active_blocking_filter(now_utc, expiry_minutes)
+        if now_utc is not None and expiry_minutes is not None
+        else Appointment.status.in_(BLOCKING_STATUSES)
+    )
     return select(Appointment).where(
         Appointment.staff_id == staff_id,
-        Appointment.status.in_(BLOCKING_STATUSES),
+        status_clause,
         Appointment.start_time < end_time,
         Appointment.end_time > start_time,
     )
+
+
+async def resolve_total_duration(
+    db: AsyncSession,
+    *,
+    service_id: UUID | None,
+    service_ids: list[UUID] | None = None,
+) -> int:
+    ids: list[UUID] = []
+    seen: set[UUID] = set()
+    for sid in (service_ids or []):
+        if sid not in seen:
+            seen.add(sid)
+            ids.append(sid)
+    if not ids and service_id is not None:
+        ids = [service_id]
+    if not ids:
+        svc = await get_service_or_404(db, None)
+        return svc.duration_minutes
+    total = 0
+    for sid in ids:
+        svc = await get_service_or_404(db, sid)
+        total += svc.duration_minutes
+    return total
+
+
+def build_staff_timeline_slots(
+    *,
+    target_date: date,
+    shop_settings: ShopSettingsModel,
+    appointments: list[Appointment],
+    now_utc: datetime,
+) -> list[tuple[datetime, datetime, str, UUID | None]]:
+    """Return unified chronological timeline slots: (start_utc, end_utc, status, appointment_id)."""
+    expiry_minutes = shop_settings.pending_expiry_minutes or PENDING_EXPIRY_MINUTES
+    cutoff = now_utc - timedelta(minutes=max(1, expiry_minutes))
+    buffer_td = timedelta(minutes=max(0, shop_settings.buffer_minutes or 0))
+    step_td = timedelta(minutes=max(5, shop_settings.slot_duration_minutes or 30))
+
+    active_appts = [
+        a
+        for a in appointments
+        if a.status in (AppointmentStatus.CONFIRMED, AppointmentStatus.COMPLETED)
+        or (a.status == AppointmentStatus.PENDING and ensure_utc(a.created_at) >= cutoff)
+    ]
+    active_appts.sort(key=lambda a: ensure_utc(a.start_time))
+
+    result: list[tuple[datetime, datetime, str, UUID | None]] = [
+        (
+            ensure_utc(a.start_time),
+            ensure_utc(a.end_time),
+            "completed" if a.status == AppointmentStatus.COMPLETED else "booked",
+            a.id,
+        )
+        for a in active_appts
+    ]
+
+    is_open, opened_at, effective_close = resolve_shop_window(shop_settings, now_utc)
+    if not is_open or opened_at is None or effective_close is None:
+        return result
+
+    now_ist = now_utc.astimezone(IST).replace(second=0, microsecond=0)
+    rem = now_ist.minute % 5
+    add_mins = 5 - rem if rem != 0 else 5
+    start_from = max((now_ist + timedelta(minutes=add_mins)).astimezone(timezone.utc), opened_at)
+
+    blockers = [
+        TimeRange(
+            ensure_utc(a.start_time) - buffer_td,
+            ensure_utc(a.end_time) + buffer_td,
+        )
+        for a in active_appts
+    ]
+    if shop_settings.lunch_enabled:
+        lunch_start_t = parse_hhmm(shop_settings.lunch_start, time(13, 0))
+        lunch_end_t = parse_hhmm(shop_settings.lunch_end, time(13, 30))
+        if lunch_start_t < lunch_end_t:
+            lunch_range = TimeRange(
+                combine_ist(target_date, lunch_start_t),
+                combine_ist(target_date, lunch_end_t),
+            )
+            if lunch_range.end > start_from and lunch_range.start < effective_close:
+                result.append((lunch_range.start, lunch_range.end, "break", None))
+                blockers.append(lunch_range)
+
+    free_ranges = subtract_many([TimeRange(start_from, effective_close)], blockers)
+    for free in free_ranges:
+        cursor = free.start
+        while cursor + step_td <= free.end:
+            result.append((cursor, cursor + step_td, "available", None))
+            cursor += step_td
+
+    result.sort(key=lambda item: item[0])
+    return result
 
 
 async def calculate_availability(
@@ -212,12 +335,10 @@ async def calculate_availability(
     *,
     staff_id: UUID,
     service_id: UUID | None,
+    service_ids: list[UUID] | None = None,
     target_date: date,
     duration_minutes_override: int | None = None,
 ) -> list[TimeRange]:
-    if await expire_stale_pending_appointments(db) > 0:
-        await db.commit()
-
     today = current_ist_date()
     max_date = today + timedelta(days=MAX_BOOKING_DAYS)
     if target_date < today or target_date > max_date:
@@ -226,11 +347,20 @@ async def calculate_availability(
             detail=f"Bookings are only available for today ({today}).",
         )
 
-    service = await get_service_or_404(db, service_id)
     staff = await get_staff_or_404(db, staff_id)
     if target_date == today and (staff.checked_in_date != today or staff.checked_out_date == today):
         return []
+
+    if service_ids:
+        total_duration = await resolve_total_duration(db, service_id=service_id, service_ids=service_ids)
+    elif duration_minutes_override is not None:
+        total_duration = duration_minutes_override
+    else:
+        total_duration = await resolve_total_duration(db, service_id=service_id)
+
     shop_settings = await get_or_create_shop_settings(db)
+    expiry_minutes = shop_settings.pending_expiry_minutes or PENDING_EXPIRY_MINUTES
+    buffer_td = timedelta(minutes=max(0, shop_settings.buffer_minutes or 0))
     now_utc = datetime.now(timezone.utc)
     is_open, opened_at, effective_close = resolve_shop_window(shop_settings, now_utc)
     if not is_open or opened_at is None or effective_close is None:
@@ -253,11 +383,20 @@ async def calculate_availability(
     query_end = max(day_end, effective_close)
     appointments = (
         await db.scalars(
-            appointment_overlap_query(staff_id, query_start, query_end).order_by(Appointment.start_time)
+            appointment_overlap_query(
+                staff_id,
+                query_start,
+                query_end,
+                now_utc=now_utc,
+                expiry_minutes=expiry_minutes,
+            ).order_by(Appointment.start_time)
         )
     ).all()
     blockers = break_ranges + [
-        TimeRange(ensure_utc(appointment.start_time), ensure_utc(appointment.end_time))
+        TimeRange(
+            ensure_utc(appointment.start_time) - buffer_td,
+            ensure_utc(appointment.end_time) + buffer_td,
+        )
         for appointment in appointments
     ]
 
@@ -266,7 +405,7 @@ async def calculate_availability(
         blockers.append(TimeRange(query_start, now_utc))
 
     open_ranges = subtract_many(working_ranges, blockers)
-    duration = timedelta(minutes=duration_minutes_override or service.duration_minutes)
+    duration = timedelta(minutes=total_duration)
     step_minutes = shop_settings.slot_duration_minutes or 30
     step = timedelta(minutes=step_minutes)
 

@@ -29,6 +29,7 @@ export function LoginView() {
   const [phoneNumber, setPhoneNumber] = useState("");
   const [pin, setPin] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -51,6 +52,7 @@ export function LoginView() {
       setStaffStatus(status);
       setPin("");
       setConfirmPin("");
+      setInviteCode("");
       setStep(status.has_pin ? "login" : "setup");
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to verify phone number.");
@@ -72,11 +74,16 @@ export function LoginView() {
       return;
     }
 
+    if (step === "setup" && staffStatus?.requires_invite && !/^\d{6}$/.test(inviteCode.trim())) {
+      setError("Enter the 6-digit invite code provided by the shop owner.");
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       const session =
         step === "setup"
-          ? await api.setupPin(phoneNumber.trim(), pin)
+          ? await api.setupPin(phoneNumber.trim(), pin, inviteCode.trim() || undefined)
           : await api.pinLogin(phoneNumber.trim(), pin);
       setAuthenticatedSession(session.user, session.access_token);
       setCurrentUser(session.user);
@@ -222,6 +229,22 @@ export function LoginView() {
                     required
                   />
                 </div>
+                {step === "setup" && staffStatus?.requires_invite && (
+                  <div>
+                    <Label htmlFor="invite-code">6-digit owner invite code</Label>
+                    <Input
+                      id="invite-code"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={inviteCode}
+                      onChange={(event) => setInviteCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                      placeholder="123456"
+                      className="mt-2 bg-zinc-950 text-center font-mono text-lg tracking-[0.35em]"
+                      required
+                    />
+                  </div>
+                )}
                 {step === "setup" && (
                   <div>
                     <Label htmlFor="confirm-staff-pin">Confirm 4-digit PIN</Label>

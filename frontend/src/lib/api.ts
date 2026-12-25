@@ -42,6 +42,7 @@ export type Staff = {
   checked_in_today?: boolean;
   checked_out_today?: boolean;
   specialties: string[];
+  invite_code?: string | null;
 };
 
 export type AvailabilitySlot = {
@@ -75,10 +76,13 @@ export type ShopSettings = {
     end_time: string; // "13:30"
   };
   slot_duration_minutes: number;
+  buffer_minutes?: number;
+  pending_expiry_minutes?: number;
   is_shop_open?: boolean;
   shop_opened_at?: string | null;
   effective_close_at?: string | null;
   planned_close_at?: string | null;
+  server_time?: string | null;
 };
 
 export const defaultShopSettings: ShopSettings = {
@@ -92,10 +96,13 @@ export const defaultShopSettings: ShopSettings = {
     end_time: "13:30",
   },
   slot_duration_minutes: 30,
+  buffer_minutes: 0,
+  pending_expiry_minutes: 10,
   is_shop_open: false,
   shop_opened_at: null,
   effective_close_at: null,
   planned_close_at: null,
+  server_time: null,
 };
 
 export type Appointment = {
@@ -117,6 +124,7 @@ export type Appointment = {
   notes: string | null;
   created_at: string;
   updated_at: string;
+  customer_token?: string | null;
 };
 
 export type BookingPayload = {
@@ -149,8 +157,29 @@ export type AuthUser = {
 export type PINStatusResponse = {
   exists: boolean;
   has_pin: boolean;
+  requires_invite?: boolean;
   name?: string | null;
   role?: UserRole | null;
+};
+
+export type StaffInviteResponse = {
+  staff_id: string;
+  invite_code: string;
+  expires_at: string;
+};
+
+export type ServerStaffTimelinesResponse = {
+  date: string;
+  server_time: string;
+  timelines: {
+    staff_id: string;
+    slots: {
+      start_time: string;
+      end_time: string;
+      status: TimelineSlotStatus;
+      appointment_id?: string | null;
+    }[];
+  }[];
 };
 
 export type TokenResponse = {
@@ -1009,8 +1038,37 @@ export function enableCustomerMode() {
   window.dispatchEvent(new CustomEvent("barber_customer_mode_updated"));
 }
 
-export function saveCustomerSession(appointmentId: string, phoneNumber: string) {
+const CUSTOMER_TOKENS_KEY = "barber_customer_tokens_v1";
+
+export function saveCustomerBookingToken(appointmentId: string, token: string) {
+  if (typeof window === "undefined" || !token) return;
+  try {
+    const raw = window.localStorage.getItem(CUSTOMER_TOKENS_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[appointmentId] = token;
+    window.localStorage.setItem(CUSTOMER_TOKENS_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore storage error */
+  }
+}
+
+export function getCustomerBookingToken(appointmentId: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(CUSTOMER_TOKENS_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return map[appointmentId] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCustomerSession(appointmentId: string, phoneNumber: string, customerToken?: string | null) {
   if (typeof window === "undefined") return;
+  if (customerToken) {
+    saveCustomerBookingToken(appointmentId, customerToken);
+  }
   window.localStorage.setItem(LAST_BOOKING_ID_KEY, appointmentId);
   window.localStorage.setItem(CUSTOMER_PHONE_KEY, phoneNumber);
   window.localStorage.setItem(CUSTOMER_MODE_KEY, "true");
@@ -1461,13 +1519,17 @@ export const api = {
     );
   },
 
-  setupPin: (phoneNumber: string, pin: string): Promise<TokenResponse> => {
+  setupPin: (phoneNumber: string, pin: string, inviteCode?: string): Promise<TokenResponse> => {
     const normalizedPhone = normalizeIndianMobileNumber(phoneNumber);
     return withAuthFallback(
       () =>
         fetchJson<TokenResponse>("/auth/pin/setup", {
           method: "POST",
-          body: JSON.stringify({ phone_number: normalizedPhone, pin }),
+          body: JSON.stringify({
+            phone_number: normalizedPhone,
+            pin,
+            ...(inviteCode?.trim() ? { invite_code: inviteCode.trim() } : {}),
+          }),
         }),
       () => {
         const user = findMockStaffOrAdmin(normalizedPhone);
@@ -1813,6 +1875,20 @@ export const api = {
       },
     ),
 
+  resetStaffPin: (id: string): Promise<StaffInviteResponse> =>
+    withAuthFallback(
+      () =>
+        fetchJson<StaffInviteResponse>(`/admin/staff/${id}/reset-pin`, {
+          method: "POST",
+          headers: authHeaders(),
+        }),
+      () => ({
+        staff_id: id,
+        invite_code: String(Math.floor(100000 + Math.random() * 900000)),
+        expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      }),
+    ),
+
   deleteStaff: (id: string): Promise<void> =>
     withAuthFallback(
       async () => {
@@ -1885,12 +1961,18 @@ export const api = {
     serviceId: string,
     date: string,
     durationMinutes?: number,
+    serviceIds?: string[],
   ): Promise<AvailabilitySlot[]> => {
     const query = new URLSearchParams({ staff_id: staffId, date });
-    if (serviceId && serviceId !== CONSULTATION_SERVICE.id) {
+    if (serviceIds && serviceIds.length > 0) {
+      const validIds = serviceIds.filter((id) => id && id !== CONSULTATION_SERVICE.id);
+      if (validIds.length > 0) {
+        query.set("service_ids", validIds.join(","));
+      }
+    } else if (serviceId && serviceId !== CONSULTATION_SERVICE.id) {
       query.set("service_id", serviceId);
     }
-    if (durationMinutes && durationMinutes > 0) {
+    if ((!serviceIds || serviceIds.length === 0) && durationMinutes && durationMinutes > 0) {
       query.set("duration_minutes", String(durationMinutes));
     }
     return withFallback(
@@ -1898,6 +1980,12 @@ export const api = {
       () => calculateAvailableSlots(staffId, serviceId, date, durationMinutes),
     );
   },
+
+  serverStaffTimelines: (date: string): Promise<ServerStaffTimelinesResponse> =>
+    fetchJson<ServerStaffTimelinesResponse>(
+      `/admin/dashboard/staff-timelines?date=${encodeURIComponent(date)}`,
+      { headers: authHeaders() },
+    ),
 
   staffTimeline: (staffId: string, date: string, durationMinutes = 30): StaffTimeline => {
     return calculateStaffTimeline(staffId, date, durationMinutes);
@@ -2035,11 +2123,16 @@ export const api = {
 
   cancelCustomerAppointment: (id: string, phoneNumber: string): Promise<Appointment> =>
     withFallback(
-      () =>
-        fetchJson<Appointment>(`/appointments/${id}/cancel`, {
+      () => {
+        const customerToken = getCustomerBookingToken(id);
+        return fetchJson<Appointment>(`/appointments/${id}/cancel`, {
           method: "POST",
-          body: JSON.stringify({ phone_number: normalizeIndianMobileNumber(phoneNumber) }),
-        }),
+          body: JSON.stringify({
+            phone_number: normalizeIndianMobileNumber(phoneNumber),
+            ...(customerToken ? { customer_token: customerToken } : {}),
+          }),
+        });
+      },
       () => {
         const store = loadStore();
         const index = store.findIndex((a) => a.id === id);

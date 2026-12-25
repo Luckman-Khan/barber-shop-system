@@ -26,6 +26,21 @@ def test_service_create_validation() -> None:
             price=Decimal("10.00"),
         )
 
+    with pytest.raises(ValidationError):
+        ServiceCreate(
+            name="Negative Price",
+            duration_minutes=30,
+            price=Decimal("-5.00"),
+        )
+
+    with pytest.raises(ValidationError):
+        ServiceCreate(
+            name="Unsafe Image",
+            duration_minutes=30,
+            price=Decimal("100.00"),
+            image_url="javascript:alert(1)",
+        )
+
 
 def test_booking_create_validation() -> None:
     booking = BookingCreate(

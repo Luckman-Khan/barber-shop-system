@@ -9,6 +9,29 @@ from app.models.enums import AppointmentStatus, UserRole
 
 
 INDIAN_MOBILE_PATTERN = re.compile(r"^[6-9]\d{9}$")
+MAX_IMAGE_DATA_URL_BYTES = 500 * 1024
+ALLOWED_DATA_IMAGE_PREFIX = re.compile(r"^data:image/(png|jpeg|jpg|webp);base64,", re.IGNORECASE)
+
+
+def validate_safe_image_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("/") and not cleaned.startswith("//"):
+        if len(cleaned) > 512:
+            raise ValueError("Image path is too long")
+        return cleaned
+    if cleaned.lower().startswith(("https://", "http://")):
+        if len(cleaned) > 2048:
+            raise ValueError("Image URL is too long")
+        return cleaned
+    if ALLOWED_DATA_IMAGE_PREFIX.match(cleaned):
+        if len(cleaned.encode("utf-8")) > MAX_IMAGE_DATA_URL_BYTES:
+            raise ValueError("Uploaded image must be smaller than 500 KB")
+        return cleaned
+    raise ValueError("Image must be a relative path, http(s) URL, or PNG/JPEG/WebP image under 500 KB")
 
 
 def normalize_indian_mobile_number(value: str) -> str:
@@ -36,23 +59,33 @@ class UserRead(BaseModel):
 
 
 class ServiceCreate(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=160)
     duration_minutes: int = Field(gt=0, le=480)
-    price: Decimal = Field(max_digits=10, decimal_places=2)
+    price: Decimal = Field(ge=0, max_digits=10, decimal_places=2)
     description: str = ""
     image_url: str | None = None
     category: str | None = None
     is_active: bool = True
 
+    @field_validator("image_url")
+    @classmethod
+    def check_image_url(cls, value: str | None) -> str | None:
+        return validate_safe_image_url(value)
+
 
 class ServiceUpdate(BaseModel):
-    name: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=160)
     duration_minutes: int | None = Field(default=None, gt=0, le=480)
-    price: Decimal | None = Field(default=None, max_digits=10, decimal_places=2)
+    price: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
     description: str | None = None
     image_url: str | None = None
     category: str | None = None
     is_active: bool | None = None
+
+    @field_validator("image_url")
+    @classmethod
+    def check_image_url(cls, value: str | None) -> str | None:
+        return validate_safe_image_url(value)
 
 
 class ServiceRead(ServiceCreate):
@@ -88,6 +121,13 @@ class StaffRead(BaseModel):
     checked_out_today: bool = False
     specialties: list[UUID]
     schedules: list[StaffScheduleRead] = []
+    invite_code: str | None = None
+
+
+class StaffInviteResponse(BaseModel):
+    staff_id: UUID
+    invite_code: str
+    expires_at: datetime
 
 
 class StaffCreate(BaseModel):
@@ -109,6 +149,11 @@ class StaffCreate(BaseModel):
             return None
         cleaned = value.strip().lower()
         return cleaned or None
+
+    @field_validator("photo_url")
+    @classmethod
+    def check_photo_url(cls, value: str | None) -> str | None:
+        return validate_safe_image_url(value)
 
 
 class StaffUpdate(BaseModel):
@@ -132,6 +177,11 @@ class StaffUpdate(BaseModel):
             return None
         cleaned = value.strip().lower()
         return cleaned or None
+
+    @field_validator("photo_url")
+    @classmethod
+    def check_photo_url(cls, value: str | None) -> str | None:
+        return validate_safe_image_url(value)
 
 
 class AvailabilitySlot(BaseModel):
@@ -163,6 +213,7 @@ class ManualBusyCreate(BaseModel):
 
 class CustomerCancelRequest(BaseModel):
     phone_number: str = Field(min_length=10, max_length=32)
+    customer_token: str | None = Field(default=None, max_length=128)
 
     @field_validator("phone_number")
     @classmethod
@@ -196,6 +247,7 @@ class AppointmentRead(BaseModel):
     notes: str | None
     created_at: datetime
     updated_at: datetime
+    customer_token: str | None = None
 
 
 class AppointmentStatusUpdate(BaseModel):
@@ -232,6 +284,7 @@ class PINLogin(BaseModel):
 class PINSetup(BaseModel):
     phone_number: str = Field(min_length=10, max_length=32)
     pin: str = Field(pattern=r"^\d{4}$")
+    invite_code: str | None = Field(default=None, max_length=32)
 
     @field_validator("phone_number")
     @classmethod
@@ -246,6 +299,7 @@ class GoogleLoginRequest(BaseModel):
 class PINStatusResponse(BaseModel):
     exists: bool
     has_pin: bool
+    requires_invite: bool = False
     name: str | None = None
     role: UserRole | None = None
 
@@ -263,10 +317,31 @@ class ShopSettingsSchema(BaseModel):
     closed_days: list[int] = Field(default_factory=lambda: [0])
     lunch_break: LunchBreakSchema = Field(default_factory=LunchBreakSchema)
     slot_duration_minutes: int = Field(default=30, ge=5, le=120)
+    buffer_minutes: int = Field(default=0, ge=0, le=60)
+    pending_expiry_minutes: int = Field(default=10, ge=1, le=120)
     is_shop_open: bool = False
     shop_opened_at: datetime | None = None
     effective_close_at: datetime | None = None
     planned_close_at: datetime | None = None
+    server_time: datetime | None = None
+
+
+class TimelineSlotRead(BaseModel):
+    start_time: datetime
+    end_time: datetime
+    status: str
+    appointment_id: UUID | None = None
+
+
+class StaffTimelineRead(BaseModel):
+    staff_id: UUID
+    slots: list[TimelineSlotRead]
+
+
+class StaffTimelinesResponse(BaseModel):
+    date: date
+    server_time: datetime
+    timelines: list[StaffTimelineRead]
 
 
 class ShopOpenRequest(BaseModel):

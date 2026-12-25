@@ -1,4 +1,7 @@
 from datetime import date, datetime, time, timedelta, timezone
+import hashlib
+import hmac
+import secrets
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -9,6 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
 from app.core.google_auth import verify_google_id_token
+from app.core.rate_limit import rate_limit, rate_limiter
 from app.core.security import create_access_token, hash_pin, require_roles, verify_pin
 from app.db.session import get_db
 from app.models.entities import Appointment, Service, ShopSettingsModel, StaffProfile, StaffSchedule, User
@@ -32,10 +36,14 @@ from app.schemas.api import (
     ShopOpenRequest,
     ShopSettingsSchema,
     StaffCreate,
+    StaffInviteResponse,
     StaffRead,
+    StaffTimelineRead,
+    StaffTimelinesResponse,
     StaffUpdate,
     StaffScheduleCreate,
     StaffScheduleRead,
+    TimelineSlotRead,
     TokenResponse,
     PINLogin,
     PINSetup,
@@ -46,6 +54,7 @@ from app.services.availability import (
     IST,
     WALK_IN_SERVICE_ID,
     assert_booking_slot_available,
+    build_staff_timeline_slots,
     calculate_availability,
     current_ist_date,
     ensure_utc,
@@ -63,8 +72,21 @@ from app.services.notifications import notification_service
 router = APIRouter()
 
 
+def _hash_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _issue_invite_code(user: User) -> tuple[str, datetime]:
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+    user.pin_invite_token_hash = _hash_token(code)
+    user.pin_invite_expires_at = expires_at
+    return code, expires_at
+
+
 def _serialize_shop_settings(settings: ShopSettingsModel) -> ShopSettingsSchema:
-    is_open, opened_at, effective_close = resolve_shop_window(settings)
+    now_utc = datetime.now(timezone.utc)
+    is_open, opened_at, effective_close = resolve_shop_window(settings, now_utc)
     return ShopSettingsSchema(
         shop_name=settings.shop_name,
         open_time=settings.open_time,
@@ -76,10 +98,13 @@ def _serialize_shop_settings(settings: ShopSettingsModel) -> ShopSettingsSchema:
             end_time=settings.lunch_end,
         ),
         slot_duration_minutes=settings.slot_duration_minutes,
+        buffer_minutes=settings.buffer_minutes or 0,
+        pending_expiry_minutes=settings.pending_expiry_minutes or 10,
         is_shop_open=is_open,
         shop_opened_at=opened_at,
         effective_close_at=effective_close,
         planned_close_at=ensure_utc(settings.planned_close_at) if settings.planned_close_at else None,
+        server_time=now_utc,
     )
 
 
@@ -105,6 +130,8 @@ async def update_shop_settings(
     settings.lunch_start = payload.lunch_break.start_time
     settings.lunch_end = payload.lunch_break.end_time
     settings.slot_duration_minutes = payload.slot_duration_minutes
+    settings.buffer_minutes = payload.buffer_minutes
+    settings.pending_expiry_minutes = payload.pending_expiry_minutes
     await db.commit()
     return _serialize_shop_settings(settings)
 
@@ -180,26 +207,40 @@ async def list_staff(db: AsyncSession = Depends(get_db)) -> list[StaffProfile]:
 async def get_availability(
     staff_id: UUID,
     service_id: UUID | None = None,
+    service_ids: str | None = Query(default=None, description="Comma-separated service UUIDs"),
     duration_minutes: int | None = Query(default=None, ge=5, le=480),
     target_date: date = Query(alias="date"),
     db: AsyncSession = Depends(get_db),
 ) -> list[AvailabilitySlot]:
+    parsed_service_ids: list[UUID] | None = None
+    if service_ids:
+        try:
+            parsed_service_ids = [UUID(part.strip()) for part in service_ids.split(",") if part.strip()]
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid service_ids format") from exc
     slots = await calculate_availability(
         db,
         staff_id=staff_id,
         service_id=service_id,
+        service_ids=parsed_service_ids,
         target_date=target_date,
-        duration_minutes_override=duration_minutes,
+        duration_minutes_override=duration_minutes if not parsed_service_ids else None,
     )
     return [AvailabilitySlot(start_time=slot.start, end_time=slot.end) for slot in slots]
 
 
-@router.post("/appointments/book", response_model=AppointmentRead, status_code=201)
+@router.post(
+    "/appointments/book",
+    response_model=AppointmentRead,
+    status_code=201,
+    dependencies=[Depends(rate_limit("book_ip", limit=10, window_seconds=60))],
+)
 async def book_appointment(
     payload: BookingCreate,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-) -> Appointment:
+) -> AppointmentRead:
+    await rate_limiter.check(f"book_phone:{payload.phone}", limit=5, window_seconds=600)
     await expire_stale_pending_appointments(db)
     shop_settings = await get_or_create_shop_settings(db)
     is_open, _, effective_close = resolve_shop_window(shop_settings)
@@ -278,6 +319,7 @@ async def book_appointment(
             detail="This phone number already has an active booking. Complete, cancel, or decline it before booking again.",
         )
 
+    raw_cancel_token = secrets.token_urlsafe(32)
     appointment = Appointment(
         customer=customer,
         staff=staff,
@@ -286,6 +328,7 @@ async def book_appointment(
         start_time=start_time,
         end_time=end_time,
         status=AppointmentStatus.PENDING,
+        cancel_token_hash=_hash_token(raw_cancel_token),
         notes=payload.notes,
     )
     db.add(appointment)
@@ -315,7 +358,9 @@ async def book_appointment(
 
     appointment = await _load_appointment(db, appointment.id)
     background_tasks.add_task(notification_service.safe_dispatch_staff_request, appointment)
-    return appointment
+    result = AppointmentRead.model_validate(appointment)
+    result.customer_token = raw_cancel_token
+    return result
 
 
 @router.post("/appointments/actions/{token}/accept", response_model=ActionResponse)
@@ -389,6 +434,71 @@ async def daily_schedule(
     return DailyScheduleResponse(date=target_date, appointments=appointments)
 
 
+@router.get("/admin/dashboard/staff-timelines", response_model=StaffTimelinesResponse)
+async def staff_timelines(
+    target_date: date = Query(alias="date"),
+    current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF)),
+    db: AsyncSession = Depends(get_db),
+) -> StaffTimelinesResponse:
+    now_utc = datetime.now(timezone.utc)
+    shop_settings = await get_or_create_shop_settings(db)
+    day_start = datetime.combine(target_date, time.min, tzinfo=IST).astimezone(timezone.utc)
+    day_end = day_start + timedelta(days=1)
+
+    staff_query = select(StaffProfile).where(StaffProfile.is_active.is_(True)).order_by(StaffProfile.id)
+    if current_user.role == UserRole.STAFF:
+        staff_query = staff_query.where(StaffProfile.user_id == current_user.id)
+    staff_rows = list(await db.scalars(staff_query))
+    staff_ids = [s.id for s in staff_rows]
+
+    appts_by_staff: dict[UUID, list[Appointment]] = {sid: [] for sid in staff_ids}
+    if staff_ids:
+        appts = list(
+            await db.scalars(
+                select(Appointment)
+                .where(
+                    Appointment.staff_id.in_(staff_ids),
+                    Appointment.start_time >= day_start,
+                    Appointment.start_time < day_end,
+                    Appointment.status.in_(
+                        (
+                            AppointmentStatus.PENDING,
+                            AppointmentStatus.CONFIRMED,
+                            AppointmentStatus.COMPLETED,
+                        )
+                    ),
+                )
+                .order_by(Appointment.start_time)
+            )
+        )
+        for appt in appts:
+            appts_by_staff[appt.staff_id].append(appt)
+
+    timelines: list[StaffTimelineRead] = []
+    for staff in staff_rows:
+        built = build_staff_timeline_slots(
+            target_date=target_date,
+            shop_settings=shop_settings,
+            appointments=appts_by_staff.get(staff.id, []),
+            now_utc=now_utc,
+        )
+        timelines.append(
+            StaffTimelineRead(
+                staff_id=staff.id,
+                slots=[
+                    TimelineSlotRead(
+                        start_time=start_t,
+                        end_time=end_t,
+                        status=status_str,
+                        appointment_id=appt_id,
+                    )
+                    for start_t, end_t, status_str, appt_id in built
+                ],
+            )
+        )
+    return StaffTimelinesResponse(date=target_date, server_time=now_utc, timelines=timelines)
+
+
 @router.patch("/admin/appointments/{appointment_id}/status", response_model=AppointmentRead)
 async def update_appointment_status(
     appointment_id: UUID,
@@ -444,10 +554,18 @@ async def set_manual_busy(
         )
         if staff is None:
             raise HTTPException(status_code=403, detail="Staff profile not found")
+        today_ist = current_ist_date()
+        if staff.checked_in_date != today_ist or staff.checked_out_date == today_ist:
+            raise HTTPException(status_code=400, detail="Check in first before setting a walk-in session.")
     else:
         if payload.staff_id is None:
             raise HTTPException(status_code=400, detail="staff_id is required for admin")
         staff = await get_staff_or_404(db, payload.staff_id)
+
+    shop_settings = await get_or_create_shop_settings(db)
+    is_open, _, _ = resolve_shop_window(shop_settings)
+    if not is_open:
+        raise HTTPException(status_code=400, detail="Shop is currently closed.")
 
     now = datetime.now(timezone.utc)
     end_time = now + timedelta(minutes=payload.duration_minutes)
@@ -481,11 +599,22 @@ async def set_manual_busy(
         ),
     )
     db.add(appointment)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Another booking overlaps this walk-in window. Please choose a shorter duration.",
+        ) from exc
     return await _load_appointment(db, appointment.id)
 
 
-@router.post("/appointments/device-lookup", response_model=list[AppointmentRead])
+@router.post(
+    "/appointments/device-lookup",
+    response_model=list[AppointmentRead],
+    dependencies=[Depends(rate_limit("device_lookup", limit=30, window_seconds=60))],
+)
 async def device_bookings_lookup(
     payload: DeviceBookingsLookup,
     db: AsyncSession = Depends(get_db),
@@ -514,7 +643,11 @@ async def device_bookings_lookup(
     )
 
 
-@router.post("/appointments/{appointment_id}/cancel", response_model=AppointmentRead)
+@router.post(
+    "/appointments/{appointment_id}/cancel",
+    response_model=AppointmentRead,
+    dependencies=[Depends(rate_limit("cancel_appt", limit=10, window_seconds=60))],
+)
 async def cancel_customer_appointment(
     appointment_id: UUID,
     payload: CustomerCancelRequest,
@@ -530,6 +663,15 @@ async def cancel_customer_appointment(
         raise HTTPException(status_code=404, detail="Appointment not found")
     if appointment.customer.phone_number != payload.phone_number:
         raise HTTPException(status_code=403, detail="Phone number does not match this appointment")
+    if appointment.cancel_token_hash:
+        provided = payload.customer_token or ""
+        if not provided or not hmac.compare_digest(
+            _hash_token(provided), appointment.cancel_token_hash
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Missing or invalid booking cancellation token.",
+            )
     if appointment.status not in {AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED}:
         raise HTTPException(status_code=400, detail="Only pending or confirmed appointments can be cancelled")
 
@@ -609,6 +751,7 @@ async def create_staff_member(
         .options(selectinload(User.staff_profile))
         .where(User.phone_number == payload.phone_number)
     )
+    invite_code: str | None = None
     if existing_user is not None:
         if existing_user.role == UserRole.ADMIN:
             raise HTTPException(status_code=409, detail="This phone number belongs to the shop owner.")
@@ -617,7 +760,7 @@ async def create_staff_member(
         if existing_user.staff_profile and existing_user.staff_profile.is_active:
             raise HTTPException(status_code=409, detail="An active barber with this phone number already exists.")
 
-        # Reactivate previously removed barber with fresh PIN setup
+        # Reactivate previously removed barber with fresh PIN invite code
         existing_user.name = payload.name.strip()
         if payload.email:
             existing_user.email = payload.email
@@ -625,6 +768,7 @@ async def create_staff_member(
         existing_user.pin_failed_attempts = 0
         existing_user.pin_locked_until = None
         existing_user.token_version += 1
+        invite_code, _ = _issue_invite_code(existing_user)
         profile = existing_user.staff_profile
         if profile is None:
             profile = StaffProfile(
@@ -648,6 +792,7 @@ async def create_staff_member(
             role=UserRole.STAFF,
             pin_hash=None,
         )
+        invite_code, _ = _issue_invite_code(user)
         profile = StaffProfile(
             user=user,
             bio=payload.bio.strip() if payload.bio and payload.bio.strip() else None,
@@ -684,7 +829,31 @@ async def create_staff_member(
         .where(StaffProfile.id == profile.id)
     )
     assert loaded is not None
-    return loaded
+    result = StaffRead.model_validate(loaded)
+    result.invite_code = invite_code
+    return result
+
+
+@router.post("/admin/staff/{staff_id}/reset-pin", response_model=StaffInviteResponse)
+async def reset_staff_pin(
+    staff_id: UUID,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> StaffInviteResponse:
+    profile = await db.scalar(
+        select(StaffProfile)
+        .options(selectinload(StaffProfile.user))
+        .where(StaffProfile.id == staff_id, StaffProfile.is_active.is_(True))
+    )
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Barber not found")
+    profile.user.pin_hash = None
+    profile.user.pin_failed_attempts = 0
+    profile.user.pin_locked_until = None
+    profile.user.token_version += 1
+    invite_code, expires_at = _issue_invite_code(profile.user)
+    await db.commit()
+    return StaffInviteResponse(staff_id=profile.id, invite_code=invite_code, expires_at=expires_at)
 
 
 @router.patch("/admin/staff/{staff_id}", response_model=StaffRead)
@@ -846,7 +1015,11 @@ async def my_appointments(
     )
 
 
-@router.get("/auth/pin/status", response_model=PINStatusResponse)
+@router.get(
+    "/auth/pin/status",
+    response_model=PINStatusResponse,
+    dependencies=[Depends(rate_limit("pin_status", limit=20, window_seconds=60))],
+)
 async def pin_status(
     phone_number: str = Query(min_length=10, max_length=32),
     db: AsyncSession = Depends(get_db),
@@ -866,13 +1039,19 @@ async def pin_status(
     return PINStatusResponse(
         exists=True,
         has_pin=user.pin_hash is not None,
+        requires_invite=user.pin_hash is None and user.pin_invite_token_hash is not None,
         name=user.name,
         role=user.role,
     )
 
 
-@router.post("/auth/pin/setup", response_model=TokenResponse)
+@router.post(
+    "/auth/pin/setup",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit("pin_setup", limit=10, window_seconds=60))],
+)
 async def pin_setup(payload: PINSetup, db: AsyncSession = Depends(get_db)) -> TokenResponse:
+    now = datetime.now(timezone.utc)
     user = await db.scalar(
         select(User).options(selectinload(User.staff_profile)).where(User.phone_number == payload.phone_number.strip()).with_for_update()
     )
@@ -882,8 +1061,27 @@ async def pin_setup(payload: PINSetup, db: AsyncSession = Depends(get_db)) -> To
         raise HTTPException(status_code=403, detail="This barber account has been deactivated")
     if user.pin_hash is not None:
         raise HTTPException(status_code=409, detail="PIN is already set up. Please sign in with your PIN.")
+    if user.pin_invite_token_hash is not None:
+        if (
+            user.pin_invite_expires_at is None
+            or ensure_utc(user.pin_invite_expires_at) < now
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Invite code has expired. Ask the shop owner to reset your PIN for a new code.",
+            )
+        provided_code = (payload.invite_code or "").strip()
+        if not provided_code or not hmac.compare_digest(
+            _hash_token(provided_code), user.pin_invite_token_hash
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Valid 6-digit owner invite code is required to set up your PIN.",
+            )
 
     user.pin_hash = hash_pin(payload.pin)
+    user.pin_invite_token_hash = None
+    user.pin_invite_expires_at = None
     user.pin_failed_attempts = 0
     user.pin_locked_until = None
     user.token_version += 1
@@ -894,7 +1092,11 @@ async def pin_setup(payload: PINSetup, db: AsyncSession = Depends(get_db)) -> To
     )
 
 
-@router.post("/auth/pin/login", response_model=TokenResponse)
+@router.post(
+    "/auth/pin/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit("pin_login", limit=10, window_seconds=60))],
+)
 async def pin_login(payload: PINLogin, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     now = datetime.now(timezone.utc)
     user = await db.scalar(
@@ -923,7 +1125,11 @@ async def pin_login(payload: PINLogin, db: AsyncSession = Depends(get_db)) -> To
     )
 
 
-@router.post("/auth/google", response_model=TokenResponse)
+@router.post(
+    "/auth/google",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit("google_login", limit=20, window_seconds=60))],
+)
 async def google_login(
     payload: GoogleLoginRequest,
     db: AsyncSession = Depends(get_db),

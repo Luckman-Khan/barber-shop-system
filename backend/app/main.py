@@ -1,4 +1,6 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
+import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,6 +10,22 @@ from app.api.routes import router
 from app.core.config import get_settings
 from app.db.seed import ensure_beard_services
 from app.db.session import AsyncSessionLocal, engine
+from app.services.availability import expire_stale_pending_appointments
+
+logger = logging.getLogger(__name__)
+
+
+async def _pending_expiry_loop(interval_seconds: int = 60) -> None:
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            async with AsyncSessionLocal() as session:
+                expired = await expire_stale_pending_appointments(session)
+                if expired > 0:
+                    await session.commit()
+                    logger.info("Auto-expired %d stale pending appointment(s).", expired)
+        except Exception:
+            logger.exception("Error in pending appointment expiry worker.")
 
 
 @asynccontextmanager
@@ -18,7 +36,9 @@ async def lifespan(_: FastAPI):
                 "ALTER TABLE IF EXISTS shop_settings "
                 "ADD COLUMN IF NOT EXISTS shop_opened_at TIMESTAMPTZ, "
                 "ADD COLUMN IF NOT EXISTS shop_closed_at TIMESTAMPTZ, "
-                "ADD COLUMN IF NOT EXISTS planned_close_at TIMESTAMPTZ"
+                "ADD COLUMN IF NOT EXISTS planned_close_at TIMESTAMPTZ, "
+                "ADD COLUMN IF NOT EXISTS buffer_minutes INTEGER NOT NULL DEFAULT 0, "
+                "ADD COLUMN IF NOT EXISTS pending_expiry_minutes INTEGER NOT NULL DEFAULT 10"
             )
         )
         await conn.execute(
@@ -26,7 +46,15 @@ async def lifespan(_: FastAPI):
                 "ALTER TABLE IF EXISTS users "
                 "ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0, "
                 "ADD COLUMN IF NOT EXISTS email VARCHAR(255), "
-                "ADD COLUMN IF NOT EXISTS google_sub VARCHAR(128)"
+                "ADD COLUMN IF NOT EXISTS google_sub VARCHAR(128), "
+                "ADD COLUMN IF NOT EXISTS pin_invite_token_hash VARCHAR(64), "
+                "ADD COLUMN IF NOT EXISTS pin_invite_expires_at TIMESTAMPTZ"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE IF EXISTS appointments "
+                "ADD COLUMN IF NOT EXISTS cancel_token_hash VARCHAR(64)"
             )
         )
         await conn.execute(
@@ -49,7 +77,14 @@ async def lifespan(_: FastAPI):
         )
     async with AsyncSessionLocal() as session:
         await ensure_beard_services(session)
-    yield
+
+    expiry_task = asyncio.create_task(_pending_expiry_loop(60))
+    try:
+        yield
+    finally:
+        expiry_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await expiry_task
 
 
 settings = get_settings()
