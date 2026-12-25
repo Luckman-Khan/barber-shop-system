@@ -278,13 +278,20 @@ export function Dashboard() {
       ? (currentStaffProfile?.id ?? currentUser.staff_id ?? "NONE")
       : selectedStaffFilter;
 
+  // Fetch the full shop schedule for ADMIN so the overview table always reflects every barber's
+  // real live status/counts even when a single chair filter tab is active.
+  const fetchScope =
+    currentUser?.role === "STAFF"
+      ? (currentStaffProfile?.id ?? currentUser.staff_id ?? "NONE")
+      : "ALL";
+
   const initialSchedule = useMemo(() => {
-    return calculateDailySchedule(selectedDate, effectiveFilter, currentUser);
-  }, [selectedDate, effectiveFilter, currentUser]);
+    return calculateDailySchedule(selectedDate, fetchScope, currentUser);
+  }, [selectedDate, fetchScope, currentUser]);
 
   const schedule = useQuery({
-    queryKey: ["daily-schedule", selectedDate, effectiveFilter, currentUser?.id],
-    queryFn: () => api.dailySchedule(selectedDate, effectiveFilter),
+    queryKey: ["daily-schedule", selectedDate, fetchScope, currentUser?.id],
+    queryFn: () => api.dailySchedule(selectedDate, fetchScope),
     initialData: initialSchedule,
     refetchInterval: 30_000,
   });
@@ -297,7 +304,11 @@ export function Dashboard() {
     },
   });
 
-  const appointments = schedule.data?.appointments ?? initialSchedule.appointments;
+  const allAppointments = schedule.data?.appointments ?? initialSchedule.appointments;
+  const appointments = useMemo(() => {
+    if (effectiveFilter === "ALL") return allAppointments;
+    return allAppointments.filter((a) => a.staff_id === effectiveFilter);
+  }, [allAppointments, effectiveFilter]);
   const pending = appointments.filter((appointment) => appointment.status === "PENDING");
   const confirmed = appointments.filter((appointment) => appointment.status === "CONFIRMED");
   const completed = appointments.filter((appointment) => appointment.status === "COMPLETED");
@@ -380,7 +391,7 @@ export function Dashboard() {
     if (currentUser?.role !== "ADMIN") return [];
 
     return activeStaffList.map((staff) => {
-      const staffAppts = appointments.filter((a) => a.staff_id === staff.id);
+      const staffAppts = allAppointments.filter((a) => a.staff_id === staff.id);
       const staffPending = staffAppts.filter((a) => a.status === "PENDING").length;
       const staffConfirmed = staffAppts.filter((a) => a.status === "CONFIRMED").length;
       const staffCompleted = staffAppts.filter((a) => a.status === "COMPLETED");
@@ -389,7 +400,7 @@ export function Dashboard() {
       const timeline = calculateStaffTimelineFromAppointments(
         staff,
         selectedDate,
-        appointments,
+        allAppointments,
         shopSettings.slot_duration_minutes || 30,
         shopSettings,
       );
@@ -454,7 +465,7 @@ export function Dashboard() {
         liveState,
       };
     });
-  }, [selectedDate, currentUser, activeStaffList, appointments, shopSettings, isShopOpen]);
+  }, [selectedDate, currentUser, activeStaffList, allAppointments, shopSettings, isShopOpen]);
 
   const getStatusBadge = (status: AppointmentStatus) => {
     switch (status) {
