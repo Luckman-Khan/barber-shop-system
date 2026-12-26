@@ -14,6 +14,7 @@ import {
   ArrowRight,
   RefreshCw,
   Scissors,
+  BellRing,
 } from "lucide-react";
 import {
   api,
@@ -34,6 +35,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { GoogleSignInButton } from "@/components/google-sign-in-button";
+import {
+  enableAndSubscribeWebPush,
+  getBrowserNotificationPermission,
+  syncExistingPushSubscription,
+} from "@/lib/push";
 
 export function CustomerPortal() {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -41,6 +47,7 @@ export function CustomerPortal() {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [staffList, setStaffList] = useState<Staff[]>([]);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [canPromptAlerts, setCanPromptAlerts] = useState(false);
 
   const loadCustomerData = async () => {
     const activeUser = getAuthUser();
@@ -53,6 +60,8 @@ export function CustomerPortal() {
         ? activeUser.phone_number
         : savedPhone;
     setLookupPhone(displayPhone);
+    setCanPromptAlerts(getBrowserNotificationPermission() === "default");
+    void syncExistingPushSubscription(displayPhone || undefined);
 
     try {
       const [list, staff] = await Promise.all([
@@ -207,6 +216,30 @@ export function CustomerPortal() {
           </Link>
         </div>
       </div>
+
+      {canPromptAlerts && (
+        <div className="p-3.5 rounded-xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-amber-200">
+            Turn on pop-up alerts so you get notified the moment your barber confirms.
+          </span>
+          <Button
+            size="sm"
+            onClick={async () => {
+              const res = await enableAndSubscribeWebPush(lookupPhone || user?.phone_number);
+              setCanPromptAlerts(getBrowserNotificationPermission() === "default");
+              if (res.permission === "granted") {
+                setActionNotice("Pop-up alerts enabled for your bookings.");
+              } else if (res.error) {
+                setActionNotice(res.error);
+              }
+            }}
+            className="h-8 text-xs bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold gap-1.5"
+          >
+            <BellRing className="h-3.5 w-3.5" />
+            Enable Pop-Up Alerts
+          </Button>
+        </div>
+      )}
 
       {!user && (
         <Card className="border-zinc-800 bg-zinc-900/60">

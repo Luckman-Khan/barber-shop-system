@@ -141,6 +141,22 @@ class Appointment(TimestampMixin, UUIDPrimaryKeyMixin, Base):
         return self.service.duration_minutes if self.service else 0
 
 
+class PushSubscription(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "push_subscriptions"
+
+    user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    staff_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("staff_profiles.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    phone_number: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default="CUSTOMER")
+    endpoint: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    p256dh: Mapped[str] = mapped_column(Text, nullable=False)
+    auth: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class ShopSettingsModel(Base):
     __tablename__ = "shop_settings"
 

@@ -24,6 +24,7 @@ import {
   Shield,
   MessageSquare,
   Lock,
+  BellRing,
 } from "lucide-react";
 
 import {
@@ -61,6 +62,12 @@ import {
   type Service,
 } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
+import {
+  enableAndSubscribeWebPush,
+  getBrowserNotificationPermission,
+  syncExistingPushSubscription,
+  type PushPermissionState,
+} from "@/lib/push";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -119,9 +126,11 @@ export function CustomerBooking() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [customerMode, setCustomerMode] = useState<boolean>(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [notifPermission, setNotifPermission] = useState<PushPermissionState>("default");
 
   // Restore active booking, auth user, customer mode & remembered phone after browser refresh
   useEffect(() => {
+    setNotifPermission(getBrowserNotificationPermission());
     setCustomerMode(isCustomerMode());
     const syncAuth = () => {
       const current = getAuthUser();
@@ -388,6 +397,7 @@ export function CustomerBooking() {
     mutationFn: api.book,
     onSuccess: (created) => {
       saveCustomerSession(created.id, created.customer.phone_number, created.customer_token);
+      void syncExistingPushSubscription(created.customer.phone_number);
       setAppointment(created);
       setErrorMessage(null);
       setStep(4);
@@ -1339,8 +1349,27 @@ export function CustomerBooking() {
             )}
 
             {appointment.status === "PENDING" && (
-              <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs font-medium text-center">
-                Waiting for barber confirmation — auto-cancels if not accepted within 10 minutes.
+              <div className="space-y-2.5">
+                <div className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs font-medium text-center">
+                  Waiting for barber confirmation — auto-cancels if not accepted within 10 minutes.
+                </div>
+                {notifPermission === "default" && (
+                  <div className="flex justify-center">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={async () => {
+                        await enableAndSubscribeWebPush(appointment.customer.phone_number);
+                        setNotifPermission(getBrowserNotificationPermission());
+                      }}
+                      className="border-orange-500/40 bg-orange-500/10 text-orange-200 hover:bg-orange-500/20 text-xs gap-1.5"
+                    >
+                      <BellRing className="h-3.5 w-3.5" />
+                      Notify Me When Barber Accepts
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
 

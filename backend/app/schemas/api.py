@@ -353,3 +353,34 @@ class ShopOpenRequest(BaseModel):
 
 class ShopCloseTimeRequest(BaseModel):
     planned_close_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+
+
+class PushSubscriptionKeys(BaseModel):
+    p256dh: str = Field(min_length=10, max_length=512)
+    auth: str = Field(min_length=8, max_length=256)
+
+
+class PushSubscribeRequest(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=2048)
+    keys: PushSubscriptionKeys
+    phone_number: str | None = Field(default=None, max_length=32)
+
+    @field_validator("phone_number")
+    @classmethod
+    def normalize_optional_phone(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return normalize_indian_mobile_number(value)
+
+
+class PushUnsubscribeRequest(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=2048)
+
+
+class PushTestRequest(BaseModel):
+    endpoint: str | None = Field(default=None, max_length=2048)
+
+
+class VapidPublicKeyResponse(BaseModel):
+    enabled: bool
+    public_key: str | None = None

@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Bell,
+  BellOff,
+  BellRing,
   Calendar,
   Scissors,
   Clock,
@@ -12,7 +15,13 @@ import {
   Shield,
   Settings,
 } from "lucide-react";
-import { AuthUser, ensureNotificationPermissionOnce, getAuthUser, isCustomerMode, logoutUser } from "@/lib/api";
+import { AuthUser, getAuthUser, isCustomerMode, logoutUser } from "@/lib/api";
+import {
+  getBrowserNotificationPermission,
+  syncExistingPushSubscription,
+  triggerTestAlert,
+  type PushPermissionState,
+} from "@/lib/push";
 import { Button } from "@/components/ui/button";
 
 export function AppHeader() {
@@ -21,17 +30,24 @@ export function AppHeader() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [customerMode, setCustomerMode] = useState<boolean>(false);
   const [istTime, setIstTime] = useState<string>("");
+  const [notifPermission, setNotifPermission] = useState<PushPermissionState>("default");
+  const [alertStatusMsg, setAlertStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    setUser(getAuthUser());
+    const initialUser = getAuthUser();
+    setUser(initialUser);
     setCustomerMode(isCustomerMode());
-    void ensureNotificationPermissionOnce();
-    const handleFirstInteraction = () => {
-      void ensureNotificationPermissionOnce();
-    };
-    window.addEventListener("pointerdown", handleFirstInteraction, { once: true });
+    setNotifPermission(getBrowserNotificationPermission());
+    if (initialUser) {
+      void syncExistingPushSubscription(initialUser.phone_number);
+    }
+
     const handleAuthChange = () => {
-      setUser(getAuthUser());
+      const updatedUser = getAuthUser();
+      setUser(updatedUser);
+      if (updatedUser) {
+        void syncExistingPushSubscription(updatedUser.phone_number);
+      }
     };
     const handleCustomerMode = () => {
       setCustomerMode(isCustomerMode());
@@ -69,6 +85,15 @@ export function AppHeader() {
 
   const isStaffOrOwner = user?.role === "ADMIN" || user?.role === "STAFF";
 
+  const handleEnableOrTestAlerts = async () => {
+    const res = await triggerTestAlert(user?.phone_number);
+    setNotifPermission(getBrowserNotificationPermission());
+    setAlertStatusMsg(res.message);
+    window.setTimeout(() => {
+      setAlertStatusMsg((prev) => (prev === res.message ? null : prev));
+    }, 5000);
+  };
+
   return (
     <header className="sticky top-0 z-50 border-b border-zinc-800/80 bg-[#0d1117]/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
@@ -83,12 +108,48 @@ export function AppHeader() {
         </Link>
 
         {/* Right Section: IST Clock & Staff/Owner Access */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           {/* Live clock */}
           <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/80 border border-zinc-800 text-[11px] text-zinc-300">
             <Clock className="h-3 w-3 text-orange-400 animate-pulse" />
             <span className="font-mono font-medium text-orange-300">{istTime || "--:--:--"}</span>
           </div>
+
+          {notifPermission !== "unsupported" && (
+            <button
+              type="button"
+              onClick={handleEnableOrTestAlerts}
+              title={
+                notifPermission === "granted"
+                  ? "Click to send a test notification"
+                  : notifPermission === "denied"
+                    ? "Notifications blocked — allow them in your browser site settings"
+                    : "Click to enable pop-up booking alerts"
+              }
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                notifPermission === "granted"
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                  : notifPermission === "denied"
+                    ? "border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                    : "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+              }`}
+            >
+              {notifPermission === "granted" ? (
+                <BellRing className="h-3.5 w-3.5" />
+              ) : notifPermission === "denied" ? (
+                <BellOff className="h-3.5 w-3.5" />
+              ) : (
+                <Bell className="h-3.5 w-3.5 animate-pulse" />
+              )}
+              <span className="hidden md:inline">
+                {notifPermission === "granted"
+                  ? "Alerts On"
+                  : notifPermission === "denied"
+                    ? "Alerts Blocked"
+                    : "Enable Alerts"}
+              </span>
+            </button>
+          )}
 
           {user ? (
             <div className="flex items-center gap-2.5">
@@ -163,6 +224,11 @@ export function AppHeader() {
           )}
         </div>
       </div>
+      {alertStatusMsg && (
+        <div className="border-t border-zinc-800/80 bg-zinc-950/90 px-4 py-1.5 text-center text-[11px] text-zinc-200">
+          {alertStatusMsg}
+        </div>
+      )}
     </header>
   );
 }

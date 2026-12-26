@@ -681,9 +681,7 @@ export function Dashboard() {
                         ? "Shop Closed"
                         : checkTogglePending
                           ? "Checking In..."
-                          : currentStaffProfile?.checked_out_today
-                            ? "Re-open Chair (Check In)"
-                            : "Check In for Today"}
+                          : "Check In"}
                     </Button>
                   )}
                   <Button
@@ -703,7 +701,7 @@ export function Dashboard() {
                     className="h-9 text-xs bg-amber-600 hover:bg-amber-500 text-white font-bold gap-1.5 shadow-md shadow-amber-500/20"
                   >
                     <UserPlus className="h-3.5 w-3.5" />
-                    + Set Busy (Walk-in)
+                    Set Busy
                   </Button>
                 </>
               ) : (
@@ -1345,12 +1343,12 @@ export function Dashboard() {
 
                     {/* 30-min Slots Grid */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 lg:grid-cols-10 gap-2 pt-2">
-                      {timeline.slots.map((slot) => {
+                      {timeline.slots.map((slot, idx) => {
                         const appt = slot.appointment;
                         const isOfflineSlot = slot.status === "available" && !isCheckedIn;
                         return (
                           <div
-                            key={slot.start_time}
+                            key={`${slot.start_time}-${slot.status}-${appt?.id ?? idx}`}
                             className={`p-2 rounded-lg border text-center transition-all flex flex-col justify-center min-h-[52px] ${
                               isOfflineSlot
                                 ? "bg-zinc-900/40 border-zinc-800/60 text-zinc-600"
@@ -1551,7 +1549,11 @@ export function Dashboard() {
                                   <Button
                                     size="sm"
                                     variant="outline"
-                                    onClick={() => update(appt, "CANCELLED")}
+                                    onClick={() => {
+                                      if (window.confirm(`Cancel ${appt.customer.name}'s booking at ${formatTime(appt.start_time)}?`)) {
+                                        update(appt, "CANCELLED");
+                                      }
+                                    }}
                                     disabled={mutation.isPending}
                                     className="h-8 border-zinc-700 bg-zinc-800 text-zinc-300 hover:bg-zinc-700 text-xs gap-1 px-3"
                                   >
@@ -1575,11 +1577,7 @@ export function Dashboard() {
                             </>
                           ) : (
                             <div className="flex flex-col items-end gap-1.5">
-                              {appt.status === "CONFIRMED" ? (
-                                <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs py-1 px-2.5 font-medium">
-                                  Confirmed by Barber
-                                </Badge>
-                              ) : appt.status === "PENDING" ? (
+                              {appt.status === "CONFIRMED" ? null : appt.status === "PENDING" ? (
                                 <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs py-1 px-2.5 font-medium animate-pulse">
                                   Awaiting Barber Action
                                 </Badge>
@@ -1595,13 +1593,17 @@ export function Dashboard() {
                               {(appt.status === "PENDING" || appt.status === "CONFIRMED") && (
                                 <Button
                                   size="sm"
-                                  variant="ghost"
+                                  variant="outline"
                                   disabled={mutation.isPending}
-                                  onClick={() => update(appt, "CANCELLED")}
-                                  className="h-7 px-2 text-[11px] text-rose-300 hover:bg-rose-950/40 hover:text-rose-200 gap-1"
+                                  onClick={() => {
+                                    if (window.confirm(`Cancel ${appt.customer.name}'s booking at ${formatTime(appt.start_time)}?`)) {
+                                      update(appt, "CANCELLED");
+                                    }
+                                  }}
+                                  className="h-auto py-1 px-2.5 rounded-full border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 hover:text-rose-200 text-xs font-medium gap-1"
                                 >
                                   <Ban className="h-3 w-3" />
-                                  Force Cancel / No-Show
+                                  Cancel
                                 </Button>
                               )}
                             </div>

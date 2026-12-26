@@ -889,15 +889,33 @@ export async function ensureNotificationPermissionOnce(): Promise<void> {
   }
 }
 
-export function sendBrowserNotification(title: string, body: string, tag?: string) {
+export function sendBrowserNotification(title: string, body: string, tag?: string, url = "/dashboard") {
   if (typeof window === "undefined" || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
+
+  const options = {
+    body,
+    icon: "/icon.svg",
+    badge: "/icon.svg",
+    tag,
+    data: { url },
+  };
+
+  if ("serviceWorker" in navigator) {
+    void navigator.serviceWorker.ready
+      .then((reg) => reg.showNotification(title, options))
+      .catch(() => {
+        try {
+          new Notification(title, options);
+        } catch {
+          /* ignore if blocked by browser context */
+        }
+      });
+    return;
+  }
+
   try {
-    new Notification(title, {
-      body,
-      icon: "/icon.svg",
-      tag,
-    });
+    new Notification(title, options);
   } catch {
     /* ignore if blocked by browser context */
   }

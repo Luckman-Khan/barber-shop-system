@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     initial_staff_pin: str | None = None
     google_client_id: str | None = None
     admin_google_email: str | None = None
+    vapid_public_key: str | None = None
+    vapid_private_key: str | None = None
+    vapid_subject: str = "mailto:admin@barbershop.local"
 
     @field_validator("database_url")
     @classmethod

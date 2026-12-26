@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
@@ -23,7 +23,7 @@ from app.core.security import (
     verify_pin,
 )
 from app.db.session import get_db
-from app.models.entities import Appointment, Service, ShopSettingsModel, StaffProfile, StaffSchedule, User
+from app.models.entities import Appointment, PushSubscription, Service, ShopSettingsModel, StaffProfile, StaffSchedule, User
 from app.models.enums import AppointmentStatus, UserRole
 from app.schemas.api import (
     ActionResponse,
@@ -56,6 +56,10 @@ from app.schemas.api import (
     PINLogin,
     PINSetup,
     PINStatusResponse,
+    PushSubscribeRequest,
+    PushTestRequest,
+    PushUnsubscribeRequest,
+    VapidPublicKeyResponse,
     normalize_indian_mobile_number,
 )
 from app.services.availability import (
@@ -82,6 +86,16 @@ router = APIRouter()
 
 def _hash_token(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _format_ist_time(dt: datetime) -> str:
+    return ensure_utc(dt).astimezone(IST).strftime("%I:%M %p").lstrip("0")
+
+
+def _appointment_service_summary(appointment: Appointment) -> str:
+    if getattr(appointment, "services", None):
+        return " + ".join(s.name for s in appointment.services)
+    return appointment.service.name
 
 
 def _issue_invite_code(user: User) -> tuple[str, datetime]:
@@ -413,6 +427,14 @@ async def book_appointment(
 
     appointment = await _load_appointment(db, appointment.id)
     background_tasks.add_task(notification_service.safe_dispatch_staff_request, appointment)
+    background_tasks.add_task(
+        notification_service.safe_push_to_staff,
+        staff_id=appointment.staff_id,
+        title="New Booking Request",
+        body=f"{appointment.customer.name} • {_appointment_service_summary(appointment)} at {_format_ist_time(appointment.start_time)}",
+        url="/dashboard",
+        tag=f"new-booking-{appointment.id}",
+    )
     await event_hub.publish(
         "booking_created",
         staff_id=str(appointment.staff_id),
@@ -431,6 +453,15 @@ async def accept_appointment(
 ) -> ActionResponse:
     appointment = await _apply_token_action(db, token, AppointmentStatus.CONFIRMED)
     background_tasks.add_task(notification_service.safe_dispatch_customer_update, appointment)
+    background_tasks.add_task(
+        notification_service.safe_push_to_customer,
+        customer_id=appointment.customer_id,
+        phone_number=appointment.customer.phone_number,
+        title="Booking Confirmed!",
+        body=f"Your {_appointment_service_summary(appointment)} at {_format_ist_time(appointment.start_time)} is confirmed.",
+        url="/my-bookings",
+        tag=f"cust-conf-{appointment.id}",
+    )
     await event_hub.publish(
         "booking_updated",
         staff_id=str(appointment.staff_id),
@@ -451,6 +482,15 @@ async def decline_appointment(
 ) -> ActionResponse:
     appointment = await _apply_token_action(db, token, AppointmentStatus.DECLINED)
     background_tasks.add_task(notification_service.safe_dispatch_customer_update, appointment)
+    background_tasks.add_task(
+        notification_service.safe_push_to_customer,
+        customer_id=appointment.customer_id,
+        phone_number=appointment.customer.phone_number,
+        title="Booking Declined",
+        body="The barber could not accept this slot. Please pick another time.",
+        url="/",
+        tag=f"cust-dec-{appointment.id}",
+    )
     await event_hub.publish(
         "booking_updated",
         staff_id=str(appointment.staff_id),
@@ -573,6 +613,7 @@ async def staff_timelines(
 async def update_appointment_status(
     appointment_id: UUID,
     payload: AppointmentStatusUpdate,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF)),
     db: AsyncSession = Depends(get_db),
 ) -> Appointment:
@@ -641,7 +682,27 @@ async def update_appointment_status(
         staff_id=str(appointment.staff_id),
         appointment_id=str(appointment.id),
     )
-    return await _load_appointment(db, appointment_id)
+    loaded = await _load_appointment(db, appointment_id)
+    if loaded.status in {AppointmentStatus.CONFIRMED, AppointmentStatus.DECLINED, AppointmentStatus.CANCELLED}:
+        if loaded.status == AppointmentStatus.CONFIRMED:
+            push_title = "Booking Confirmed!"
+            push_body = f"Your {_appointment_service_summary(loaded)} at {_format_ist_time(loaded.start_time)} is confirmed."
+        elif loaded.status == AppointmentStatus.DECLINED:
+            push_title = "Booking Declined"
+            push_body = "The barber could not accept this slot. Please pick another time."
+        else:
+            push_title = "Booking Cancelled"
+            push_body = f"Your booking for {_format_ist_time(loaded.start_time)} was cancelled."
+        background_tasks.add_task(
+            notification_service.safe_push_to_customer,
+            customer_id=loaded.customer_id,
+            phone_number=loaded.customer.phone_number,
+            title=push_title,
+            body=push_body,
+            url="/my-bookings",
+            tag=f"cust-status-{loaded.id}",
+        )
+    return loaded
 
 
 @router.post("/admin/appointments/manual-busy", response_model=AppointmentRead, status_code=201)
@@ -758,6 +819,7 @@ async def device_bookings_lookup(
 async def cancel_customer_appointment(
     appointment_id: UUID,
     payload: CustomerCancelRequest,
+    background_tasks: BackgroundTasks,
     current_user: User | None = Depends(get_optional_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Appointment:
@@ -793,7 +855,16 @@ async def cancel_customer_appointment(
         staff_id=str(appointment.staff_id),
         appointment_id=str(appointment.id),
     )
-    return await _load_appointment(db, appointment_id)
+    loaded = await _load_appointment(db, appointment_id)
+    background_tasks.add_task(
+        notification_service.safe_push_to_staff,
+        staff_id=loaded.staff_id,
+        title="Booking Cancelled",
+        body=f"{loaded.customer.name} cancelled their {_format_ist_time(loaded.start_time)} booking.",
+        url="/dashboard",
+        tag=f"cancel-booking-{loaded.id}",
+    )
+    return loaded
 
 
 @router.post("/admin/services", response_model=ServiceRead, status_code=201)
@@ -1112,10 +1183,15 @@ async def staff_check_in(
 
     profile.checked_in_date = current_ist_date()
     profile.checked_out_date = None
+    profile_id = profile.id
     await db.commit()
-    await db.refresh(profile)
-    await event_hub.publish("staff_updated", staff_id=str(profile.id))
-    return profile
+    await event_hub.publish("staff_updated", staff_id=str(profile_id))
+    reloaded = await db.scalar(
+        select(StaffProfile)
+        .options(selectinload(StaffProfile.user), selectinload(StaffProfile.schedules))
+        .where(StaffProfile.id == profile_id)
+    )
+    return reloaded if reloaded is not None else profile
 
 
 @router.post("/admin/staff/check-out", response_model=StaffRead)
@@ -1142,10 +1218,15 @@ async def staff_check_out(
         raise HTTPException(status_code=404, detail="Barber not found")
 
     profile.checked_out_date = current_ist_date()
+    profile_id = profile.id
     await db.commit()
-    await db.refresh(profile)
-    await event_hub.publish("staff_updated", staff_id=str(profile.id))
-    return profile
+    await event_hub.publish("staff_updated", staff_id=str(profile_id))
+    reloaded = await db.scalar(
+        select(StaffProfile)
+        .options(selectinload(StaffProfile.user), selectinload(StaffProfile.schedules))
+        .where(StaffProfile.id == profile_id)
+    )
+    return reloaded if reloaded is not None else profile
 
 
 @router.get("/customer/my-appointments", response_model=list[AppointmentRead])
@@ -1417,3 +1498,95 @@ async def _load_appointment(db: AsyncSession, appointment_id: UUID) -> Appointme
     if appointment is None:
         raise HTTPException(status_code=404, detail="Appointment not found")
     return appointment
+
+
+@router.get("/push/vapid-public-key", response_model=VapidPublicKeyResponse)
+async def get_vapid_public_key() -> VapidPublicKeyResponse:
+    settings = get_settings()
+    enabled = bool(settings.vapid_public_key and settings.vapid_private_key)
+    return VapidPublicKeyResponse(
+        enabled=enabled,
+        public_key=settings.vapid_public_key.strip() if enabled and settings.vapid_public_key else None,
+    )
+
+
+@router.post(
+    "/push/subscribe",
+    dependencies=[Depends(rate_limit("push_sub", limit=30, window_seconds=60))],
+)
+async def subscribe_push(
+    payload: PushSubscribeRequest,
+    current_user: User | None = Depends(get_optional_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    staff_id: UUID | None = None
+    role = "CUSTOMER"
+    phone_number = payload.phone_number
+    user_id: UUID | None = None
+
+    if current_user is not None:
+        user_id = current_user.id
+        role = current_user.role.value
+        phone_number = phone_number or current_user.phone_number
+        if current_user.role == UserRole.STAFF:
+            staff_profile = await db.scalar(
+                select(StaffProfile).where(StaffProfile.user_id == current_user.id)
+            )
+            if staff_profile is not None:
+                staff_id = staff_profile.id
+
+    existing = await db.scalar(
+        select(PushSubscription).where(PushSubscription.endpoint == payload.endpoint)
+    )
+    if existing is None:
+        existing = PushSubscription(
+            user_id=user_id,
+            staff_id=staff_id,
+            phone_number=phone_number,
+            role=role,
+            endpoint=payload.endpoint,
+            p256dh=payload.keys.p256dh,
+            auth=payload.keys.auth,
+        )
+        db.add(existing)
+    else:
+        existing.user_id = user_id
+        existing.staff_id = staff_id
+        existing.phone_number = phone_number
+        existing.role = role
+        existing.p256dh = payload.keys.p256dh
+        existing.auth = payload.keys.auth
+
+    await db.commit()
+    return {"status": "subscribed"}
+
+
+@router.post("/push/unsubscribe")
+async def unsubscribe_push(
+    payload: PushUnsubscribeRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    await db.execute(
+        delete(PushSubscription).where(PushSubscription.endpoint == payload.endpoint)
+    )
+    await db.commit()
+    return {"status": "unsubscribed"}
+
+
+@router.post(
+    "/push/test",
+    dependencies=[Depends(rate_limit("push_test", limit=10, window_seconds=60))],
+)
+async def test_push_notification(
+    payload: PushTestRequest,
+    current_user: User | None = Depends(get_optional_current_user),
+) -> dict[str, int | bool]:
+    sent, expired = await notification_service.send_test_push(
+        endpoint=payload.endpoint,
+        user_id=current_user.id if current_user is not None else None,
+    )
+    return {
+        "configured": notification_service.push_configured,
+        "sent": sent,
+        "expired_removed": expired,
+    }

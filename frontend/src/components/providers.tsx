@@ -1,11 +1,15 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { registerPushServiceWorker } from "@/lib/push";
 import { useServerEvents } from "@/lib/use-server-events";
 
 function ServerEventsBridge() {
   useServerEvents();
+  useEffect(() => {
+    void registerPushServiceWorker();
+  }, []);
   return null;
 }
 
