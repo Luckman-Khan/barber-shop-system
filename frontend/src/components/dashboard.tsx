@@ -31,7 +31,6 @@ import {
   Loader2,
   Bell,
   Radio,
-  ExternalLink,
   Volume2,
   Camera,
   Trash2,
@@ -228,7 +227,7 @@ export function Dashboard() {
           playNotificationChime();
               const liveStaff = queryClient.getQueryData<Staff[]>(["staff"]) ?? staffList;
           const barber = liveStaff.find((s) => s.id === appt.staff_id);
-          const barberName = barber?.user.name || "Master Barber";
+          const barberName = barber?.user.name || "Barber";
           const msg = isForMe
             ? `New Booking: ${appt.customer.name} booked ${getAppointmentTitle(appt)} at ${formatTime(appt.start_time)} IST!`
             : `New Booking: ${appt.customer.name} booked ${barberName} for ${getAppointmentTitle(appt)} (${formatTime(appt.start_time)})`;
@@ -621,7 +620,7 @@ export function Dashboard() {
                   }
                 >
                   <ShieldCheck className="h-3 w-3 mr-1" />
-                  {isOwner ? "Owner Operations Monitor (Read-Only Telemetry)" : `Master Barber Chair • ${currentUser?.name}`}
+                  {isOwner ? "Owner Operations Monitor (Read-Only Telemetry)" : `Barber Chair • ${currentUser?.name}`}
                 </Badge>
               </div>
               <h1 className="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight text-white font-sans">
@@ -776,11 +775,6 @@ export function Dashboard() {
                   </Badge>
                 )}
               </div>
-              {!isShopOpen && (
-                <p className="text-xs text-zinc-400">
-                  Open the shop so barbers can check in and customers can book slots (12-hour dynamic window).
-                </p>
-              )}
               {shopActionError && (
                 <p className="text-xs text-rose-400 font-medium">{shopActionError}</p>
               )}

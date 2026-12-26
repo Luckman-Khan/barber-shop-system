@@ -73,7 +73,7 @@ export function AppHeader() {
     <header className="sticky top-0 z-50 border-b border-zinc-800/80 bg-[#0d1117]/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
         {/* Brand: Matching Demo (Circle Scissor Icon + BARBERSHOP) */}
-        <Link href="/" className="flex items-center gap-2.5 group">
+        <Link href={isStaffOrOwner ? "/dashboard" : "/"} className="flex items-center gap-2.5 group">
           <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#1c1e24] border border-orange-500/40 text-orange-500 shadow-md group-hover:scale-105 transition-transform">
             <Scissors className="h-4 w-4 rotate-[-45deg]" />
           </div>

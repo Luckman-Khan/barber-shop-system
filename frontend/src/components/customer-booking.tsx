@@ -48,6 +48,7 @@ import {
   isBeardService,
   isCustomerMode,
   loadStore,
+  logoutUser,
   markAsReminded,
   mockServices,
   mockStaff,
@@ -69,7 +70,7 @@ import { GoogleSignInButton } from "@/components/google-sign-in-button";
 
 const steps = [
   { label: "Services", icon: Scissors },
-  { label: "Master Barber", icon: UserRound },
+  { label: "Barber", icon: UserRound },
   { label: "Time Slot", icon: CalendarDays },
   { label: "Confirm", icon: Check },
 ];
@@ -426,6 +427,38 @@ export function CustomerBooking() {
   };
 
   return (
+    authUser?.role === "STAFF" || authUser?.role === "ADMIN" ? (
+      <main className="min-h-screen bg-[#0d1117] text-zinc-100 flex items-center justify-center p-4">
+        <Card className="max-w-md w-full border-zinc-800 bg-zinc-900/90 text-center p-6 shadow-2xl space-y-4">
+          <div className="mx-auto h-14 w-14 rounded-full bg-orange-500/20 border border-orange-500/40 text-orange-400 flex items-center justify-center">
+            <Lock className="h-6 w-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-xl font-bold text-white">Customer Booking Restricted</h1>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              You are signed in as <strong className="text-zinc-200">{authUser.name}</strong> ({authUser.role}). The customer booking page is unavailable while logged in as staff or owner — please log out first to access it.
+            </p>
+          </div>
+          <div className="space-y-2.5 pt-2">
+            <Link href="/dashboard" className="block">
+              <Button className="w-full bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-xs h-10 shadow-lg shadow-orange-500/20">
+                Go to {authUser.role === "ADMIN" ? "Owner Dashboard" : "Barber Chair Dashboard"}
+              </Button>
+            </Link>
+            <Button
+              variant="outline"
+              onClick={() => {
+                logoutUser();
+                setAuthUser(null);
+              }}
+              className="w-full border-zinc-700 bg-zinc-950 text-zinc-300 hover:text-white text-xs h-10"
+            >
+              Log Out &amp; Access Booking Page
+            </Button>
+          </div>
+        </Card>
+      </main>
+    ) : (
     <main className="min-h-screen pb-16">
       {/* ─── Hero Section (Matching Demo Design) ─── */}
       <section className="relative overflow-hidden border-b border-zinc-800 bg-[#0d1117] py-14 sm:py-20 text-center">
@@ -535,7 +568,6 @@ export function CustomerBooking() {
             <div>
               <p className="font-bold text-amber-100">Shop is Currently Closed</p>
               <p className="text-xs text-amber-200/80 mt-0.5">
-                You can browse hairstyles below, and new bookings will open as soon as the owner opens the shop.{" "}
                 Already have a booking?{" "}
                 <Link href="/my-bookings" className="underline font-semibold text-amber-100 hover:text-white">
                   Monitor it in My Bookings
@@ -577,11 +609,8 @@ export function CustomerBooking() {
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
               <div>
                 <h2 className="text-2xl font-bold text-zinc-100 font-sans">
-                  Step 1: Choose Hairstyle &amp; Beard
+                  Choose Hairstyle &amp; Beard
                 </h2>
-                <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">
-                  Pick a hairstyle, a beard style, or both together — time, price &amp; slots update automatically.
-                </p>
               </div>
 
               {/* Search bar */}
@@ -612,7 +641,7 @@ export function CustomerBooking() {
                 }`}
               >
                 <Scissors className="h-4 w-4" />
-                <span>Hairstyles ({hairstyleServices.length})</span>
+                <span>Hairstyles</span>
                 {selectedHairstyle && (
                   <span className="ml-1 inline-flex items-center justify-center h-5 w-5 rounded-full bg-emerald-500 text-zinc-950 text-[10px] font-black">
                     <Check className="h-3 w-3" />
@@ -633,8 +662,7 @@ export function CustomerBooking() {
                 }`}
               >
                 <Sparkles className="h-4 w-4" />
-                <span>Beards ({beardServices.length})</span>
-                <span className="text-[11px] opacity-80 font-mono font-normal">₹100–₹150</span>
+                <span>Beards</span>
                 {selectedBeard && (
                   <span className="ml-1 inline-flex items-center justify-center h-5 w-5 rounded-full bg-emerald-500 text-zinc-950 text-[10px] font-black">
                     <Check className="h-3 w-3" />
@@ -924,12 +952,12 @@ export function CustomerBooking() {
           </div>
         )}
 
-        {/* Step 1: Choose Master Barber */}
+        {/* Step 1: Choose Barber */}
         {step === 1 && (
           <div className="space-y-6">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-xl font-bold text-zinc-100 font-sans">Step 2: Select Master Barber</h2>
+                <h2 className="text-xl font-bold text-zinc-100 font-sans">Select Barber</h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
                   {isConsultation ? (
                     <>Chosen: <strong className="text-violet-400">Consultation — Discuss at Shop</strong> (30 min slot • Price TBD)</>
@@ -976,7 +1004,7 @@ export function CustomerBooking() {
                           {item.user.name}
                         </span>
                         <Badge variant="outline" className="border-zinc-700 text-[10px] text-zinc-400 mt-1">
-                          Master Barber
+                          Barber
                         </Badge>
                       </div>
                     </div>
@@ -1015,7 +1043,7 @@ export function CustomerBooking() {
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
-                <h2 className="text-xl font-bold text-zinc-100 font-sans">Step 3: Pick Time</h2>
+                <h2 className="text-xl font-bold text-zinc-100 font-sans">Pick Time</h2>
                 <p className="text-xs text-zinc-400">
                   With <strong className="text-zinc-200">{staff?.user.name}</strong> for{" "}
                   {isConsultation ? (
@@ -1101,8 +1129,7 @@ export function CustomerBooking() {
         {step === 3 && (
           <div className="space-y-6 max-w-2xl mx-auto">
             <div>
-              <h2 className="text-xl font-bold text-zinc-100 font-sans">Step 4: Confirm Booking</h2>
-              <p className="text-xs text-zinc-400">Review your appointment details and submit.</p>
+              <h2 className="text-xl font-bold text-zinc-100 font-sans">Confirm Booking</h2>
             </div>
 
             {/* Summary Card with Hairstyle Preview */}
@@ -1158,7 +1185,7 @@ export function CustomerBooking() {
 
                 <div className="grid grid-cols-2 gap-4 text-xs">
                   <div>
-                    <span className="text-zinc-400 block">Master Barber</span>
+                    <span className="text-zinc-400 block">Barber</span>
                     <span className="font-semibold text-zinc-200">{staff?.user.name}</span>
                   </div>
                   <div>
@@ -1297,7 +1324,7 @@ export function CustomerBooking() {
               </h2>
               <p className="text-xs sm:text-sm text-zinc-400 mt-1 max-w-md mx-auto">
                 {appointment.status === "CONFIRMED"
-                  ? `Your appointment with your master barber is fully locked in and confirmed.`
+                  ? `Your appointment with your barber is fully locked in and confirmed.`
                   : appointment.service.id === CONSULTATION_SERVICE.id
                   ? "Your consultation request has been submitted. The barber has been notified in real time."
                   : `Your request for ${appointment.service.name} has been sent to your barber.`}
@@ -1516,7 +1543,7 @@ export function CustomerBooking() {
                 )}
 
                 <div className="p-3 rounded-xl bg-orange-500/10 border border-orange-500/20 text-orange-300/90 text-xs">
-                  💡 <strong>Pro Tip:</strong> Our master barbers will tailor the fade depth and top texturing to your exact head silhouette and hair texture.
+                  💡 <strong>Pro Tip:</strong> Our barbers will tailor the fade depth and top texturing to your exact head silhouette and hair texture.
                 </div>
               </div>
 
@@ -1555,5 +1582,6 @@ export function CustomerBooking() {
         </div>
       )}
     </main>
+    )
   );
 }

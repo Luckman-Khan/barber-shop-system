@@ -14,10 +14,13 @@ import {
   api,
   CONSULTATION_SERVICE,
   formatTime,
+  getAuthUser,
   getAvailableDateOptions,
+  logoutUser,
   Staff,
   StaffTimeline,
   TimelineSlot,
+  type AuthUser,
 } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,7 +43,15 @@ export function StaffAvailabilityChart({
     () => initialSelectedDate || dateOptions[0].date
   );
   const [filterStaffId, setFilterStaffId] = useState<string>(selectedStaffId || "ALL");
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [staffMembers, setStaffMembers] = useState<Staff[]>([]);
+
+  useEffect(() => {
+    const syncAuth = () => setAuthUser(getAuthUser());
+    syncAuth();
+    window.addEventListener("barber_auth_updated", syncAuth);
+    return () => window.removeEventListener("barber_auth_updated", syncAuth);
+  }, []);
   const [timelines, setTimelines] = useState<StaffTimeline[]>([]);
   const [selectedSlotInfo, setSelectedSlotInfo] = useState<{
     staff: Staff;
@@ -144,6 +155,39 @@ export function StaffAvailabilityChart({
         return slot.status;
     }
   };
+
+  if (authUser?.role === "STAFF" || authUser?.role === "ADMIN") {
+    return (
+      <div className="mx-auto max-w-md px-4 py-16">
+        <Card className="border-zinc-800 bg-zinc-900/90 text-center p-6 shadow-2xl space-y-4">
+          <div className="space-y-1.5">
+            <h1 className="text-xl font-bold text-white">Booking Schedule Restricted</h1>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              You are signed in as <strong className="text-zinc-200">{authUser.name}</strong> ({authUser.role}). Log out first to view or book customer slots.
+            </p>
+          </div>
+          <div className="space-y-2.5 pt-2">
+            <Button
+              onClick={() => router.push("/dashboard")}
+              className="w-full bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold text-xs h-10"
+            >
+              Go to Dashboard
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                logoutUser();
+                setAuthUser(null);
+              }}
+              className="w-full border-zinc-700 bg-zinc-950 text-zinc-300 hover:text-white text-xs h-10"
+            >
+              Log Out
+            </Button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
