@@ -186,7 +186,39 @@ export function CustomerBooking() {
       }
     };
 
+    const syncLatestStatus = async () => {
+      try {
+        const hasCustomerToken =
+          typeof window !== "undefined" &&
+          Boolean(window.sessionStorage.getItem("barber_customer_token"));
+        const list = hasCustomerToken
+          ? await api.myAppointments()
+          : await api.customerAppointments(appointment.customer.phone_number);
+        const latest = list.find((a) => a.id === appointment.id);
+        if (latest && latest.status !== appointment.status) {
+          setAppointment(latest);
+          if (latest.status === "CONFIRMED") {
+            playNotificationChime();
+            sendBrowserNotification(
+              "Booking Confirmed!",
+              `Your ${getAppointmentTitle(latest)} at ${formatTime(latest.start_time)} is confirmed.`,
+              `cust-conf-${latest.id}`,
+            );
+          } else if (latest.status === "DECLINED") {
+            sendBrowserNotification(
+              "Slot Taken — Booking Declined",
+              "Another booking was confirmed for this time. Please pick another slot.",
+              `cust-dec-${latest.id}`,
+            );
+          }
+        }
+      } catch {
+        /* ignore transient fetch error */
+      }
+    };
+
     const handleDataUpdate = () => {
+      // Immediately check the live API on SSE updates (plus local mock store when offline/mocking)
       const store = loadStore();
       const updated = store.find((a) => a.id === appointment.id);
       if (updated && updated.status !== appointment.status) {
@@ -195,6 +227,7 @@ export function CustomerBooking() {
           playNotificationChime();
         }
       }
+      void syncLatestStatus();
     };
 
     window.addEventListener("barber_realtime_event", handleRealtime);
@@ -203,33 +236,8 @@ export function CustomerBooking() {
     // Poll backend every 15s while waiting for barber response across separate devices
     const pollTimer =
       appointment.status === "PENDING"
-        ? setInterval(async () => {
-            try {
-              const authUser = typeof window !== "undefined" ? window.sessionStorage.getItem("barber_customer_token") : null;
-              const list = authUser
-                ? await api.myAppointments()
-                : await api.customerAppointments(appointment.customer.phone_number);
-              const latest = list.find((a) => a.id === appointment.id);
-              if (latest && latest.status !== appointment.status) {
-                setAppointment(latest);
-                if (latest.status === "CONFIRMED") {
-                  playNotificationChime();
-                  sendBrowserNotification(
-                    "Booking Confirmed!",
-                    `Your ${getAppointmentTitle(latest)} at ${formatTime(latest.start_time)} is confirmed.`,
-                    `cust-conf-${latest.id}`,
-                  );
-                } else if (latest.status === "DECLINED") {
-                  sendBrowserNotification(
-                    "Booking Declined",
-                    "The barber could not accept this slot. Please pick another time.",
-                    `cust-dec-${latest.id}`,
-                  );
-                }
-              }
-            } catch {
-              /* ignore transient poll error */
-            }
+        ? setInterval(() => {
+            void syncLatestStatus();
           }, 15000)
         : null;
 
@@ -1312,9 +1320,15 @@ export function CustomerBooking() {
             <div className={`h-16 w-16 rounded-2xl flex items-center justify-center mx-auto shadow-xl transition-all ${
               appointment.status === "CONFIRMED"
                 ? "bg-emerald-500/25 border-2 border-emerald-400 text-emerald-300 shadow-emerald-500/30 scale-105"
-                : "bg-emerald-500/20 border-2 border-emerald-500/50 text-emerald-400 shadow-emerald-500/20"
+                : appointment.status === "DECLINED" || appointment.status === "CANCELLED"
+                  ? "bg-rose-500/20 border-2 border-rose-500/50 text-rose-400 shadow-rose-500/20"
+                  : "bg-emerald-500/20 border-2 border-emerald-500/50 text-emerald-400 shadow-emerald-500/20"
             }`}>
-              <CheckCircle2 className="h-8 w-8" />
+              {appointment.status === "DECLINED" || appointment.status === "CANCELLED" ? (
+                <AlertCircle className="h-8 w-8" />
+              ) : (
+                <CheckCircle2 className="h-8 w-8" />
+              )}
             </div>
 
             <div>
@@ -1323,6 +1337,16 @@ export function CustomerBooking() {
                   <Check className="h-3.5 w-3.5 text-emerald-400" />
                   Booking Accepted & Confirmed by Barber
                 </Badge>
+              ) : appointment.status === "DECLINED" ? (
+                <Badge className="bg-rose-500/20 text-rose-300 border border-rose-500/50 mb-2 gap-1.5 py-1 px-3 text-xs font-bold">
+                  <AlertCircle className="h-3.5 w-3.5 text-rose-400" />
+                  Booking Declined • Slot Taken
+                </Badge>
+              ) : appointment.status === "CANCELLED" ? (
+                <Badge className="bg-rose-500/20 text-rose-300 border border-rose-500/50 mb-2 gap-1.5 py-1 px-3 text-xs font-bold">
+                  <AlertCircle className="h-3.5 w-3.5 text-rose-400" />
+                  Booking Cancelled
+                </Badge>
               ) : (
                 <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-300 mb-2 py-1 px-3 text-xs animate-pulse">
                   Request Sent • Awaiting Barber Confirmation
@@ -1330,16 +1354,33 @@ export function CustomerBooking() {
               )}
 
               <h2 className="text-2xl sm:text-3xl font-bold text-zinc-100 font-sans">
-                {appointment.status === "CONFIRMED" ? "You're All Set & Confirmed!" : "You're Scheduled!"}
+                {appointment.status === "CONFIRMED"
+                  ? "You're All Set & Confirmed!"
+                  : appointment.status === "DECLINED"
+                    ? "Slot Unavailable"
+                    : appointment.status === "CANCELLED"
+                      ? "Booking Cancelled"
+                      : "You're Scheduled!"}
               </h2>
               <p className="text-xs sm:text-sm text-zinc-400 mt-1 max-w-md mx-auto">
                 {appointment.status === "CONFIRMED"
                   ? `Your appointment with your barber is fully locked in and confirmed.`
-                  : appointment.service.id === CONSULTATION_SERVICE.id
-                  ? "Your consultation request has been submitted. The barber has been notified in real time."
-                  : `Your request for ${appointment.service.name} has been sent to your barber.`}
+                  : appointment.status === "DECLINED"
+                    ? "Another customer's request for this time was accepted first. Please book a different slot."
+                    : appointment.status === "CANCELLED"
+                      ? "This booking is no longer active. You can book a new time slot anytime."
+                      : appointment.service.id === CONSULTATION_SERVICE.id
+                        ? "Your consultation request has been submitted. The barber has been notified in real time."
+                        : `Your request for ${appointment.service.name} has been sent to your barber.`}
               </p>
             </div>
+
+            {appointment.status === "DECLINED" && (
+              <div className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5">
+                <AlertCircle className="h-5 w-5 text-rose-400 shrink-0" />
+                <span>This slot was booked by another customer or declined by the barber. Please pick another time.</span>
+              </div>
+            )}
 
             {appointment.status === "CONFIRMED" && (
               <div className="p-4 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 animate-in zoom-in-95 duration-300 shadow-lg shadow-emerald-500/10">

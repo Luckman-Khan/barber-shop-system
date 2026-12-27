@@ -452,6 +452,30 @@ async def accept_appointment(
     db: AsyncSession = Depends(get_db),
 ) -> ActionResponse:
     appointment = await _apply_token_action(db, token, AppointmentStatus.CONFIRMED)
+    # Notify any other customers whose overlapping PENDING requests were auto-declined
+    declined_rows = list(
+        await db.scalars(
+            select(Appointment)
+            .options(selectinload(Appointment.customer))
+            .where(
+                Appointment.staff_id == appointment.staff_id,
+                Appointment.id != appointment.id,
+                Appointment.status == AppointmentStatus.DECLINED,
+                Appointment.start_time < appointment.end_time,
+                Appointment.end_time > appointment.start_time,
+            )
+        )
+    )
+    for dec in declined_rows:
+        background_tasks.add_task(
+            notification_service.safe_push_to_customer,
+            customer_id=dec.customer_id,
+            phone_number=dec.customer.phone_number,
+            title="Slot Taken — Booking Declined",
+            body=f"Another booking was confirmed for {_format_ist_time(dec.start_time)}. Please choose a different time slot.",
+            url="/",
+            tag=f"cust-dec-{dec.id}",
+        )
     background_tasks.add_task(notification_service.safe_dispatch_customer_update, appointment)
     background_tasks.add_task(
         notification_service.safe_push_to_customer,
@@ -656,19 +680,32 @@ async def update_appointment_status(
         if now_utc < end_utc:
             # Free up remaining unused chair time while keeping a valid non-empty range
             appointment.end_time = max(now_utc, start_utc + timedelta(minutes=1))
+    declined_targets: list[tuple[UUID, UUID, str, datetime]] = []
     if payload.status == AppointmentStatus.CONFIRMED:
         # Queue mode: first accepted booking wins; auto-decline all overlapping PENDING requests.
-        await db.execute(
-            update(Appointment)
-            .where(
-                Appointment.staff_id == appointment.staff_id,
-                Appointment.id != appointment.id,
-                Appointment.status == AppointmentStatus.PENDING,
-                Appointment.start_time < appointment.end_time,
-                Appointment.end_time > appointment.start_time,
+        overlapping = list(
+            await db.scalars(
+                select(Appointment)
+                .options(selectinload(Appointment.customer))
+                .where(
+                    Appointment.staff_id == appointment.staff_id,
+                    Appointment.id != appointment.id,
+                    Appointment.status == AppointmentStatus.PENDING,
+                    Appointment.start_time < appointment.end_time,
+                    Appointment.end_time > appointment.start_time,
+                )
             )
-            .values(status=AppointmentStatus.DECLINED, action_token=None)
         )
+        declined_targets = [
+            (o.id, o.customer_id, o.customer.phone_number, o.start_time)
+            for o in overlapping
+        ]
+        if overlapping:
+            await db.execute(
+                update(Appointment)
+                .where(Appointment.id.in_([o.id for o in overlapping]))
+                .values(status=AppointmentStatus.DECLINED, action_token=None)
+            )
     try:
         await db.commit()
     except IntegrityError as exc:
@@ -701,6 +738,16 @@ async def update_appointment_status(
             body=push_body,
             url="/my-bookings",
             tag=f"cust-status-{loaded.id}",
+        )
+    for dec_id, dec_cust_id, dec_phone, dec_start in declined_targets:
+        background_tasks.add_task(
+            notification_service.safe_push_to_customer,
+            customer_id=dec_cust_id,
+            phone_number=dec_phone,
+            title="Slot Taken — Booking Declined",
+            body=f"Another booking was confirmed for {_format_ist_time(dec_start)}. Please choose a different time slot.",
+            url="/",
+            tag=f"cust-dec-{dec_id}",
         )
     return loaded
 
