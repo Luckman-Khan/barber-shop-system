@@ -271,13 +271,16 @@ export function Dashboard() {
   const isShopOpen = Boolean(shopSettings.is_shop_open);
 
   const currentStaffProfile = useMemo(() => {
-    if (currentUser?.role !== "STAFF") return null;
+    if (!currentUser || (currentUser.role !== "STAFF" && currentUser.role !== "ADMIN")) return null;
     return (
       activeStaffList.find(
         (s) =>
           (currentUser.staff_id && s.id === currentUser.staff_id) ||
           s.user.id === currentUser.id ||
-          s.user.phone_number === currentUser.phone_number,
+          s.user.phone_number === currentUser.phone_number ||
+          (currentUser.email &&
+            s.user.email &&
+            s.user.email.toLowerCase() === currentUser.email.toLowerCase()),
       ) ?? null
     );
   }, [currentUser, activeStaffList]);
@@ -628,9 +631,9 @@ export function Dashboard() {
               </h1>
             </div>
 
-            {/* Actions: Owner has Manage Barbers + QR; Barber has Check-In/Out + Set Busy (Walk-in) */}
+            {/* Actions: Owner has Manage Barbers + QR (plus own chair controls if registered as a barber); Barber has Check-In/Out + Set Busy */}
             <div className="flex flex-wrap items-center gap-2">
-              {!isOwner ? (
+              {(!isOwner || currentStaffProfile) && (
                 <>
                   {currentStaffProfile?.is_available_today ? (
                     <Button
@@ -654,7 +657,7 @@ export function Dashboard() {
                       className="h-9 text-xs border-rose-800/60 bg-rose-950/30 text-rose-300 hover:bg-rose-950/60 font-bold gap-1.5"
                     >
                       <LogOut className="h-3.5 w-3.5" />
-                      {checkTogglePending ? "Updating..." : "Check Out for Today"}
+                      {checkTogglePending ? "Updating..." : "Check Out"}
                     </Button>
                   ) : (
                     <Button
@@ -687,9 +690,7 @@ export function Dashboard() {
                   <Button
                     size="sm"
                     onClick={() => {
-                      const staffId = currentUser?.role === "STAFF"
-                        ? (currentStaffProfile?.id ?? currentUser.staff_id ?? "")
-                        : activeStaffList[0]?.id || "";
+                      const staffId = currentStaffProfile?.id ?? currentUser?.staff_id ?? activeStaffList[0]?.id ?? "";
                       setWalkInStaffId(staffId);
                       setWalkInCustomerName("");
                       setWalkInDuration(30);
@@ -704,7 +705,8 @@ export function Dashboard() {
                     Set Busy
                   </Button>
                 </>
-              ) : (
+              )}
+              {isOwner && (
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     size="sm"
@@ -912,7 +914,7 @@ export function Dashboard() {
             </button>
           </div>
         )}
-        {!isOwner && checkToggleError && (
+        {(!isOwner || currentStaffProfile) && checkToggleError && (
           <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-200 text-xs flex items-center justify-between gap-2">
             <span>{checkToggleError}</span>
             <button
@@ -924,7 +926,7 @@ export function Dashboard() {
             </button>
           </div>
         )}
-        {!isOwner && isShopOpen && currentStaffProfile && !currentStaffProfile.is_available_today && (
+        {(!isOwner || currentStaffProfile) && isShopOpen && currentStaffProfile && !currentStaffProfile.is_available_today && (
           <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/40 text-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <span>
               {currentStaffProfile.checked_out_today
@@ -1201,8 +1203,8 @@ export function Dashboard() {
                       </div>
                     </div>
 
-                    {/* ONLY BARBER CAN ACCEPT OR DECLINE! Owner is strictly visual telemetry */}
-                    {!isOwner ? (
+                    {/* Barbers (and an owner linked to their own chair) can accept/decline requests for their chair */}
+                    {!isOwner || appt.staff_id === currentStaffProfile?.id ? (
                       <div className="flex items-center gap-2 pt-2 border-t border-zinc-800">
                         <Button
                           size="sm"
@@ -1504,9 +1506,9 @@ export function Dashboard() {
                           </div>
                         </div>
 
-                        {/* Actions: ONLY BARBER can take actions on their chair. Owner is strictly visual telemetry */}
+                        {/* Actions: Barber (or owner linked to their own chair) can manage appointments */}
                         <div className="flex flex-wrap items-center gap-2 self-end lg:self-center">
-                          {!isOwner ? (
+                          {!isOwner || appt.staff_id === currentStaffProfile?.id ? (
                             <>
                               {appt.status === "PENDING" && (
                                 <>

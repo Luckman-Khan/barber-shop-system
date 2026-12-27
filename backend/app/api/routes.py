@@ -984,24 +984,36 @@ async def create_staff_member(
         .options(selectinload(User.staff_profile))
         .where(User.phone_number == payload.phone_number)
     )
+    if existing_user is None and payload.email:
+        existing_user = await db.scalar(
+            select(User)
+            .options(selectinload(User.staff_profile))
+            .where(func.lower(User.email) == payload.email.lower())
+        )
     invite_code: str | None = None
     if existing_user is not None:
-        if existing_user.role == UserRole.ADMIN:
-            raise HTTPException(status_code=409, detail="This phone number belongs to the shop owner.")
         if existing_user.role == UserRole.CUSTOMER:
             raise HTTPException(status_code=409, detail="This phone number is already registered as a customer.")
         if existing_user.staff_profile and existing_user.staff_profile.is_active:
-            raise HTTPException(status_code=409, detail="An active barber with this phone number already exists.")
+            detail = (
+                "You are already registered as a barber."
+                if existing_user.role == UserRole.ADMIN
+                else "An active barber with this phone number already exists."
+            )
+            raise HTTPException(status_code=409, detail=detail)
 
-        # Reactivate previously removed barber with fresh PIN invite code
-        existing_user.name = payload.name.strip()
+        existing_user.name = payload.name.strip() or existing_user.name
         if payload.email:
             existing_user.email = payload.email
-        existing_user.pin_hash = None
-        existing_user.pin_failed_attempts = 0
-        existing_user.pin_locked_until = None
-        existing_user.token_version += 1
-        invite_code, _ = _issue_invite_code(existing_user)
+
+        # Keep the shop owner's ADMIN login, PIN, and active sessions intact.
+        if existing_user.role != UserRole.ADMIN:
+            existing_user.pin_hash = None
+            existing_user.pin_failed_attempts = 0
+            existing_user.pin_locked_until = None
+            existing_user.token_version += 1
+            invite_code, _ = _issue_invite_code(existing_user)
+
         profile = existing_user.staff_profile
         if profile is None:
             profile = StaffProfile(
@@ -1012,11 +1024,31 @@ async def create_staff_member(
                 specialties=[],
             )
             db.add(profile)
+            await db.flush()
+            for weekday in range(6):
+                db.add(
+                    StaffSchedule(
+                        staff_id=profile.id,
+                        day_of_week=weekday,
+                        start_time=time(9, 0),
+                        end_time=time(19, 0),
+                    )
+                )
+                db.add(
+                    StaffSchedule(
+                        staff_id=profile.id,
+                        day_of_week=weekday,
+                        start_time=time(13, 0),
+                        end_time=time(13, 30),
+                        is_off=True,
+                    )
+                )
         else:
             profile.bio = payload.bio.strip() if payload.bio and payload.bio.strip() else None
             profile.photo_url = payload.photo_url
             profile.is_active = True
         await db.commit()
+        await event_hub.publish("staff_updated", staff_id=str(profile.id))
     else:
         user = User(
             name=payload.name.strip(),
@@ -1191,8 +1223,9 @@ async def remove_staff_member(
         )
 
     profile.is_active = False
-    profile.user.pin_hash = None
-    profile.user.token_version += 1
+    if profile.user.role != UserRole.ADMIN:
+        profile.user.pin_hash = None
+        profile.user.token_version += 1
     await db.commit()
     await event_hub.publish("staff_updated", staff_id=str(profile.id))
 
@@ -1575,9 +1608,12 @@ async def subscribe_push(
         user_id = current_user.id
         role = current_user.role.value
         phone_number = phone_number or current_user.phone_number
-        if current_user.role == UserRole.STAFF:
+        if current_user.role in {UserRole.STAFF, UserRole.ADMIN}:
             staff_profile = await db.scalar(
-                select(StaffProfile).where(StaffProfile.user_id == current_user.id)
+                select(StaffProfile).where(
+                    StaffProfile.user_id == current_user.id,
+                    StaffProfile.is_active.is_(True),
+                )
             )
             if staff_profile is not None:
                 staff_id = staff_profile.id

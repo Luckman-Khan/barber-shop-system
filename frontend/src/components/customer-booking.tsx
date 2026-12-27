@@ -515,17 +515,15 @@ export function CustomerBooking() {
               Book Now
             </Button>
 
-            {!customerMode && (
-              <Link href="/login">
-                <Button
-                  variant="outline"
-                  className="h-12 px-6 border-zinc-700 hover:border-orange-500 text-zinc-300 hover:text-white bg-transparent text-sm font-semibold rounded-xl gap-2 transition-colors"
-                >
-                  <Shield className="h-4 w-4 text-orange-400" />
-                  Staff Portal
-                </Button>
-              </Link>
-            )}
+            <Link href="/login">
+              <Button
+                variant="outline"
+                className="h-12 px-6 border-zinc-700 hover:border-orange-500 text-zinc-300 hover:text-white bg-transparent text-sm font-semibold rounded-xl gap-2 transition-colors"
+              >
+                <Shield className="h-4 w-4 text-orange-400" />
+                Portal Login
+              </Button>
+            </Link>
           </div>
         </div>
       </section>

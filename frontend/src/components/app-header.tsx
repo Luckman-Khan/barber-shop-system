@@ -6,7 +6,6 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   Bell,
   BellOff,
-  BellRing,
   Calendar,
   Scissors,
   Clock,
@@ -115,38 +114,28 @@ export function AppHeader() {
             <span className="font-mono font-medium text-orange-300">{istTime || "--:--:--"}</span>
           </div>
 
-          {notifPermission !== "unsupported" && (
+          {(notifPermission === "default" || notifPermission === "denied") && (
             <button
               type="button"
               onClick={handleEnableOrTestAlerts}
               title={
-                notifPermission === "granted"
-                  ? "Click to send a test notification"
-                  : notifPermission === "denied"
-                    ? "Notifications blocked — allow them in your browser site settings"
-                    : "Click to enable pop-up booking alerts"
+                notifPermission === "denied"
+                  ? "Notifications blocked — allow them in your browser site settings"
+                  : "Click to enable pop-up booking alerts"
               }
               className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                notifPermission === "granted"
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-                  : notifPermission === "denied"
-                    ? "border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
-                    : "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                notifPermission === "denied"
+                  ? "border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                  : "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
               }`}
             >
-              {notifPermission === "granted" ? (
-                <BellRing className="h-3.5 w-3.5" />
-              ) : notifPermission === "denied" ? (
+              {notifPermission === "denied" ? (
                 <BellOff className="h-3.5 w-3.5" />
               ) : (
                 <Bell className="h-3.5 w-3.5 animate-pulse" />
               )}
               <span className="hidden md:inline">
-                {notifPermission === "granted"
-                  ? "Alerts On"
-                  : notifPermission === "denied"
-                    ? "Alerts Blocked"
-                    : "Enable Alerts"}
+                {notifPermission === "denied" ? "Alerts Blocked" : "Enable Alerts"}
               </span>
             </button>
           )}
@@ -194,27 +183,26 @@ export function AppHeader() {
                 <span className="hidden sm:inline">Logout</span>
               </Button>
             </div>
-          ) : customerMode ? (
-            <div className="flex items-center gap-2">
-              <Link
-                href="/my-bookings"
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                  pathname === "/my-bookings"
-                    ? "bg-orange-500/20 text-orange-300 border border-orange-500/40"
-                    : "text-zinc-300 hover:text-white hover:bg-zinc-900"
-                }`}
-              >
-                <Calendar className="h-3.5 w-3.5 text-orange-400" />
-                My Bookings
-              </Link>
-            </div>
           ) : (
             <div className="flex items-center gap-2">
+              {customerMode && (
+                <Link
+                  href="/my-bookings"
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    pathname === "/my-bookings"
+                      ? "bg-orange-500/20 text-orange-300 border border-orange-500/40"
+                      : "text-zinc-300 hover:text-white hover:bg-zinc-900"
+                  }`}
+                >
+                  <Calendar className="h-3.5 w-3.5 text-orange-400" />
+                  <span className="hidden sm:inline">My Bookings</span>
+                </Link>
+              )}
               <Link href="/login">
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-8 px-3.5 border-zinc-700 hover:border-orange-500 text-zinc-300 hover:text-white bg-transparent text-xs font-semibold rounded-lg gap-1.5 transition-colors"
+                  className="h-8 px-3 border-zinc-700 hover:border-orange-500 text-zinc-300 hover:text-white bg-transparent text-xs font-semibold rounded-lg gap-1.5 transition-colors"
                 >
                   <Shield className="h-3.5 w-3.5 text-orange-400" />
                   <span>Portal Login</span>
