@@ -152,7 +152,7 @@ export function AppHeader() {
                   }`}
                 >
                   <LayoutDashboard className="h-3.5 w-3.5 text-orange-400" />
-                  {user.role === "ADMIN" ? "Owner Operations" : "Barber Chair"}
+                  {user.role === "ADMIN" ? "Admin Operations" : "Barber Chair"}
                 </Link>
               ) : null}
 
@@ -166,10 +166,14 @@ export function AppHeader() {
                     ? "bg-sky-500/20 text-sky-400 border border-sky-500/40"
                     : "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"
                 }`}>
-                  {user.name?.charAt(0)}
+                  {user.role === "ADMIN" ? "A" : user.name?.charAt(0)}
                 </div>
-                <span className="text-zinc-200 font-medium">{user.name}</span>
-                <span className="text-[10px] text-zinc-500 font-mono">({user.role})</span>
+                <span className="text-zinc-200 font-medium">
+                  {user.role === "ADMIN" ? "Admin" : user.name}
+                </span>
+                {user.role !== "ADMIN" && (
+                  <span className="text-[10px] text-zinc-500 font-mono">({user.role})</span>
+                )}
               </div>
 
               <Button

@@ -613,19 +613,17 @@ export function Dashboard() {
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <div className="flex items-center gap-2">
-                <Badge
-                  variant="outline"
-                  className={
-                    isOwner
-                      ? "border-amber-500/40 bg-amber-500/10 text-amber-400 font-bold text-xs"
-                      : "border-sky-500/40 bg-sky-500/10 text-sky-300 font-bold text-xs"
-                  }
-                >
-                  <ShieldCheck className="h-3 w-3 mr-1" />
-                  {isOwner ? "Owner Operations Monitor (Read-Only Telemetry)" : `Barber Chair • ${currentUser?.name}`}
-                </Badge>
-              </div>
+              {!isOwner && (
+                <div className="flex items-center gap-2">
+                  <Badge
+                    variant="outline"
+                    className="border-sky-500/40 bg-sky-500/10 text-sky-300 font-bold text-xs"
+                  >
+                    <ShieldCheck className="h-3 w-3 mr-1" />
+                    {`Barber Chair • ${currentUser?.name}`}
+                  </Badge>
+                </div>
+              )}
               <h1 className="mt-2 text-2xl sm:text-3xl font-extrabold tracking-tight text-white font-sans">
                 {isOwner ? "Shop Operations & Chair Radar" : `Chair Queue: ${currentUser?.name}`}
               </h1>
@@ -719,25 +717,6 @@ export function Dashboard() {
                     <Users className="h-3.5 w-3.5" />
                     Manage Barbers
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      if (typeof window !== "undefined" && !qrBookingUrl) {
-                        setQrBookingUrl(window.location.origin);
-                      }
-                      setQrCopied(false);
-                      setShowQrModal(true);
-                    }}
-                    className="h-9 text-xs border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-semibold gap-1.5"
-                  >
-                    <QrCode className="h-3.5 w-3.5 text-orange-400" />
-                    Shop QR Code
-                  </Button>
-                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-400">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                    <span className="font-mono text-zinc-300">Live Telemetry Active</span>
-                  </div>
                 </div>
               )}
             </div>
@@ -1905,7 +1884,7 @@ export function Dashboard() {
                       <code className="ml-1 rounded bg-zinc-950 px-2 py-0.5 font-mono text-sm font-bold text-amber-300">
                         {issuedBarberInvite.code}
                       </code>{" "}
-                      (expires in 24h)
+                      (expires in 10 min)
                     </span>
                     <button
                       type="button"
@@ -2129,107 +2108,6 @@ export function Dashboard() {
                     </div>
                   ))}
                 </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* ─── Admin: Printable Shop QR Code Modal ─── */}
-      {showQrModal && isOwner && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 print:bg-white print:p-0"
-          onClick={() => setShowQrModal(false)}
-        >
-          <style>{`@media print { body * { visibility: hidden; } #qr-poster-card, #qr-poster-card * { visibility: visible; } #qr-poster-card { position: fixed; inset: 0; margin: auto; box-shadow: none !important; border: none !important; } }`}</style>
-          <div
-            className="relative max-w-md w-full bg-zinc-900 border border-zinc-700/80 rounded-2xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 print:border-0 print:shadow-none"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-5 pb-3 border-b border-zinc-800 flex items-center justify-between print:hidden">
-              <div className="flex items-center gap-2.5">
-                <div className="h-9 w-9 rounded-xl bg-orange-500/20 border border-orange-500/40 flex items-center justify-center text-orange-400">
-                  <QrCode className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-white">Front-Desk QR Code</h3>
-                  <p className="text-xs text-zinc-400">Print and place at your shop counter for walk-ins.</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowQrModal(false)}
-                className="h-8 w-8 rounded-full bg-zinc-800 text-zinc-400 hover:text-white hover:bg-zinc-700 flex items-center justify-center transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4">
-              <div className="print:hidden">
-                <Label className="text-xs text-zinc-300 block mb-1.5">Booking Link</Label>
-                <Input
-                  type="url"
-                  value={qrBookingUrl}
-                  onChange={(e) => setQrBookingUrl(e.target.value)}
-                  placeholder="https://yourbarbershop.vercel.app"
-                  className="bg-zinc-950 border-zinc-800 text-zinc-100 text-xs font-mono"
-                />
-              </div>
-
-              {/* Printable White Poster Card */}
-              <div
-                id="qr-poster-card"
-                className="rounded-2xl bg-white text-zinc-950 p-6 text-center space-y-3 border border-zinc-200 shadow-inner"
-              >
-                <div className="text-xl font-black tracking-tight uppercase">
-                  BARBER<span className="text-[#FF5722]">SHOP</span>
-                </div>
-                <p className="text-xs font-semibold text-zinc-600 uppercase tracking-widest">
-                  Scan to Book Your Haircut
-                </p>
-                <div className="mx-auto w-56 h-56 rounded-xl border border-zinc-200 p-2 bg-white flex items-center justify-center">
-                  {qrBookingUrl ? (
-                    <QRCodeSVG
-                      value={qrBookingUrl}
-                      size={224}
-                      level="M"
-                      includeMargin
-                      className="w-full h-full"
-                    />
-                  ) : null}
-                </div>
-                <p className="text-[11px] font-mono text-zinc-500 break-all">{qrBookingUrl}</p>
-                <p className="text-xs text-zinc-600">
-                  Pick your style, barber &amp; time slot in 30 seconds.
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-1 print:hidden">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    if (typeof navigator !== "undefined" && qrBookingUrl) {
-                      void navigator.clipboard.writeText(qrBookingUrl);
-                      setQrCopied(true);
-                      setTimeout(() => setQrCopied(false), 2000);
-                    }
-                  }}
-                  className="flex-1 h-9 text-xs border-zinc-700 bg-zinc-950 text-zinc-200 hover:bg-zinc-800 gap-1.5"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  {qrCopied ? "Copied!" : "Copy Link"}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => window.print()}
-                  className="flex-1 h-9 text-xs bg-[#FF5722] hover:bg-[#F4511E] text-white font-bold gap-1.5"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  Print Poster
-                </Button>
               </div>
             </div>
           </div>

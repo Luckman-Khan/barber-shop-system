@@ -100,7 +100,7 @@ def _appointment_service_summary(appointment: Appointment) -> str:
 
 def _issue_invite_code(user: User) -> tuple[str, datetime]:
     code = f"{secrets.randbelow(1_000_000):06d}"
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
     user.pin_invite_token_hash = _hash_token(code)
     user.pin_invite_expires_at = expires_at
     return code, expires_at
@@ -1168,10 +1168,15 @@ async def update_staff_member(
     if "photo_url" in payload.model_fields_set:
         profile.photo_url = payload.photo_url
 
+    profile_id = profile.id
     await db.commit()
-    await db.refresh(profile)
-    await event_hub.publish("staff_updated", staff_id=str(profile.id))
-    return profile
+    await event_hub.publish("staff_updated", staff_id=str(profile_id))
+    reloaded = await db.scalar(
+        select(StaffProfile)
+        .options(selectinload(StaffProfile.user), selectinload(StaffProfile.schedules))
+        .where(StaffProfile.id == profile_id)
+    )
+    return reloaded if reloaded is not None else profile
 
 
 @router.delete("/admin/staff/{staff_id}", status_code=204)
