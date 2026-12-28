@@ -830,28 +830,71 @@ export function playNotificationChime() {
     const ctx = new AudioCtx();
     const now = ctx.currentTime;
 
-    // Pleasant 2-tone melodic chime
-    const osc1 = ctx.createOscillator();
-    const gain1 = ctx.createGain();
-    osc1.type = "sine";
-    osc1.frequency.setValueAtTime(659.25, now); // E5
-    gain1.gain.setValueAtTime(0.18, now);
-    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-    osc1.connect(gain1);
-    gain1.connect(ctx.destination);
-    osc1.start(now);
-    osc1.stop(now + 0.3);
+    // Dynamics compressor keeps output loud and punchy without clipping phone/laptop speakers.
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-12, now);
+    compressor.knee.setValueAtTime(10, now);
+    compressor.ratio.setValueAtTime(6, now);
+    compressor.attack.setValueAtTime(0.005, now);
+    compressor.release.setValueAtTime(0.15, now);
 
-    const osc2 = ctx.createOscillator();
-    const gain2 = ctx.createGain();
-    osc2.type = "sine";
-    osc2.frequency.setValueAtTime(880.0, now + 0.12); // A5
-    gain2.gain.setValueAtTime(0.22, now + 0.12);
-    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
-    osc2.connect(gain2);
-    gain2.connect(ctx.destination);
-    osc2.start(now + 0.12);
-    osc2.stop(now + 0.6);
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.9, now);
+    compressor.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    // 3 repeating ascending shop-bell rings spanning ~2.7 seconds so it won't be missed.
+    const pattern: Array<{ freq: number; offset: number; duration: number }> = [
+      // Ring 1
+      { freq: 659.25, offset: 0.0, duration: 0.28 },   // E5
+      { freq: 880.0, offset: 0.14, duration: 0.34 },   // A5
+      { freq: 1108.73, offset: 0.28, duration: 0.45 }, // C#6
+      // Ring 2
+      { freq: 659.25, offset: 0.9, duration: 0.28 },   // E5
+      { freq: 880.0, offset: 1.04, duration: 0.34 },   // A5
+      { freq: 1108.73, offset: 1.18, duration: 0.45 }, // C#6
+      // Ring 3
+      { freq: 659.25, offset: 1.8, duration: 0.28 },   // E5
+      { freq: 880.0, offset: 1.94, duration: 0.36 },   // A5
+      { freq: 1108.73, offset: 2.08, duration: 0.65 }, // C#6
+    ];
+
+    for (const note of pattern) {
+      const start = now + note.offset;
+      const end = start + note.duration;
+
+      const osc = ctx.createOscillator();
+      const harmonic = ctx.createOscillator();
+      const noteGain = ctx.createGain();
+
+      // Triangle + overtone projects far better on small phone speakers than a pure sine.
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(note.freq, start);
+      harmonic.type = "sine";
+      harmonic.frequency.setValueAtTime(note.freq * 2, start);
+
+      const harmonicGain = ctx.createGain();
+      harmonicGain.gain.setValueAtTime(0.35, start);
+
+      noteGain.gain.setValueAtTime(0.001, start);
+      noteGain.gain.linearRampToValueAtTime(0.75, start + 0.015);
+      noteGain.gain.exponentialRampToValueAtTime(0.001, end);
+
+      osc.connect(noteGain);
+      harmonic.connect(harmonicGain);
+      harmonicGain.connect(noteGain);
+      noteGain.connect(compressor);
+
+      osc.start(start);
+      harmonic.start(start);
+      osc.stop(end + 0.02);
+      harmonic.stop(end + 0.02);
+    }
+
+    // Release AudioContext after playback completes.
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 3200);
   } catch {
     /* ignore browser autoplay restrictions */
   }

@@ -8,7 +8,6 @@ import {
   BellOff,
   Calendar,
   Scissors,
-  Clock,
   LayoutDashboard,
   LogOut,
   Shield,
@@ -28,7 +27,6 @@ export function AppHeader() {
   const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [customerMode, setCustomerMode] = useState<boolean>(false);
-  const [istTime, setIstTime] = useState<string>("");
   const [notifPermission, setNotifPermission] = useState<PushPermissionState>("default");
   const [alertStatusMsg, setAlertStatusMsg] = useState<string | null>(null);
 
@@ -54,25 +52,9 @@ export function AppHeader() {
     window.addEventListener("barber_auth_updated", handleAuthChange);
     window.addEventListener("barber_customer_mode_updated", handleCustomerMode);
 
-    const updateTime = () => {
-      const now = new Date();
-      const formatted = new Intl.DateTimeFormat("en-US", {
-        timeZone: "Asia/Kolkata",
-        hour: "numeric",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: true,
-      }).format(now);
-      setIstTime(formatted);
-    };
-
-    updateTime();
-    const timer = setInterval(updateTime, 1000);
-
     return () => {
       window.removeEventListener("barber_auth_updated", handleAuthChange);
       window.removeEventListener("barber_customer_mode_updated", handleCustomerMode);
-      clearInterval(timer);
     };
   }, []);
 
@@ -106,13 +88,8 @@ export function AppHeader() {
           </span>
         </Link>
 
-        {/* Right Section: IST Clock & Staff/Owner Access */}
+        {/* Right Section: Alerts & Staff/Owner Access */}
         <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
-          {/* Live clock */}
-          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/80 border border-zinc-800 text-[11px] text-zinc-300">
-            <Clock className="h-3 w-3 text-orange-400 animate-pulse" />
-            <span className="font-mono font-medium text-orange-300">{istTime || "--:--:--"}</span>
-          </div>
 
           {(notifPermission === "default" || notifPermission === "denied") && (
             <button

@@ -514,16 +514,6 @@ export function CustomerBooking() {
             >
               Book Now
             </Button>
-
-            <Link href="/login">
-              <Button
-                variant="outline"
-                className="h-12 px-6 border-zinc-700 hover:border-orange-500 text-zinc-300 hover:text-white bg-transparent text-sm font-semibold rounded-xl gap-2 transition-colors"
-              >
-                <Shield className="h-4 w-4 text-orange-400" />
-                Portal Login
-              </Button>
-            </Link>
           </div>
         </div>
       </section>
@@ -1087,25 +1077,29 @@ export function CustomerBooking() {
               </div>
 
               {availableSlots.length > 0 ? (
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-4 sm:gap-2.5 md:grid-cols-6">
                   {availableSlots.map((item) => {
                     const isSelected = slot === item.start_time;
+                    const formatted = formatTime(item.start_time);
+                    const [timePart, periodPart] = formatted.split(" ");
                     return (
                       <button
                         key={item.start_time}
                         type="button"
                         onClick={() => setSlot(item.start_time)}
-                        className={`p-3 rounded-xl border text-center transition-all font-mono text-xs font-semibold flex flex-col items-center justify-center gap-1 ${
+                        className={`px-0.5 py-2 sm:p-3 rounded-lg sm:rounded-xl border text-center transition-all font-mono text-[10px] sm:text-xs font-semibold flex flex-col items-center justify-center gap-0.5 sm:gap-1 ${
                           isSelected
                             ? "bg-[#FF5722] text-white border-orange-400 shadow-lg shadow-orange-500/30 ring-2 ring-orange-400 scale-[1.02]"
                             : "bg-emerald-950/40 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500 hover:text-zinc-950 hover:border-emerald-400"
                         }`}
                       >
-                        <div className="flex items-center gap-1">
-                          <Clock3 className="h-3.5 w-3.5" />
-                          <span>{formatTime(item.start_time)}</span>
+                        <div className="flex flex-col sm:flex-row items-center sm:gap-1 leading-tight">
+                          <Clock3 className="hidden sm:block h-3.5 w-3.5" />
+                          <span className="sm:hidden">{timePart}</span>
+                          <span className="sm:hidden text-[9px] opacity-80">{periodPart}</span>
+                          <span className="hidden sm:inline">{formatted}</span>
                         </div>
-                        <span className="text-[10px] opacity-80 font-sans">
+                        <span className="hidden sm:inline text-[10px] opacity-80 font-sans">
                           {totalDurationMinutes}m slot
                         </span>
                       </button>

@@ -31,7 +31,7 @@ self.addEventListener("push", (event) => {
       badge: "/icon.svg",
       tag: payload.tag || "barber-alert",
       renotify: true,
-      vibrate: [180, 90, 180],
+      vibrate: [300, 120, 300, 120, 450],
       data: { url: payload.url || "/dashboard" },
     }),
   );

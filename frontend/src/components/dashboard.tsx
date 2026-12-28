@@ -1320,30 +1320,36 @@ export function Dashboard() {
                     </div>
 
                     {/* 30-min Slots Grid */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 lg:grid-cols-10 gap-2 pt-2">
+                    <div className="grid grid-cols-6 gap-1 sm:grid-cols-4 sm:gap-2 md:grid-cols-7 lg:grid-cols-10 pt-2">
                       {timeline.slots.map((slot, idx) => {
                         const appt = slot.appointment;
                         const isOfflineSlot = slot.status === "available" && !isCheckedIn;
+                        const formatted = formatTime(slot.start_time);
+                        const [timePart, periodPart] = formatted.split(" ");
                         return (
                           <div
                             key={`${slot.start_time}-${slot.status}-${appt?.id ?? idx}`}
-                            className={`p-2 rounded-lg border text-center transition-all flex flex-col justify-center min-h-[52px] ${
+                            className={`px-0.5 py-1.5 sm:p-2 rounded-md sm:rounded-lg border text-center transition-all flex flex-col justify-center min-h-[42px] sm:min-h-[52px] overflow-hidden ${
                               isOfflineSlot
                                 ? "bg-zinc-900/40 border-zinc-800/60 text-zinc-600"
                                 : getSlotBadgeStyle(slot)
                             }`}
                             title={
                               appt
-                                ? `${appt.customer.name} - ${getAppointmentTitle(appt)} (${formatTime(slot.start_time)})`
+                                ? `${appt.customer.name} - ${getAppointmentTitle(appt)} (${formatted})`
                                 : isOfflineSlot
-                                ? `OFFLINE (${formatTime(slot.start_time)})`
-                                : `${slot.status.toUpperCase()} (${formatTime(slot.start_time)})`
+                                ? `OFFLINE (${formatted})`
+                                : `${slot.status.toUpperCase()} (${formatted})`
                             }
                           >
-                            <span className="font-mono text-[11px] font-bold">
-                              {formatTime(slot.start_time)}
+                            <span className="sm:hidden font-mono text-[9px] font-bold leading-tight">
+                              {timePart}
+                              <span className="block text-[7px] font-medium opacity-80">{periodPart}</span>
                             </span>
-                            <span className="text-[9px] uppercase tracking-tight font-semibold truncate mt-0.5">
+                            <span className="hidden sm:inline font-mono text-[11px] font-bold">
+                              {formatted}
+                            </span>
+                            <span className="text-[7px] sm:text-[9px] uppercase tracking-tight font-semibold truncate mt-0.5">
                               {slot.status === "booked"
                                 ? (appt?.service.id === WALK_IN_SERVICE.id
                                   ? "Walk-in"
