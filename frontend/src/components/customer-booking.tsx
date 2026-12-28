@@ -708,7 +708,7 @@ export function CustomerBooking() {
             )}
 
             {/* Services Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+            <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
               {/* Skip Service — Consultation Card (shown on Hairstyles tab) */}
               {activeSection === "hairstyles" && (
                 <button
@@ -720,37 +720,37 @@ export function CustomerBooking() {
                     setSelectedBeardId(null);
                     setStep(1);
                   }}
-                  className={`group rounded-2xl border overflow-hidden transition-all duration-200 flex flex-col justify-between relative text-left ${
+                  className={`group rounded-xl sm:rounded-2xl border overflow-hidden transition-all duration-200 flex flex-col justify-between relative text-left ${
                     isConsultation
                       ? "border-violet-500 ring-2 ring-violet-500/50 shadow-xl shadow-violet-500/15 bg-violet-950/30"
                       : "border-dashed border-zinc-700 hover:border-violet-500/60 hover:bg-violet-950/10 bg-zinc-900/40"
                   }`}
                 >
-                  <div className="relative aspect-[3/4] w-full bg-gradient-to-br from-violet-950/60 via-zinc-950 to-zinc-900 overflow-hidden flex flex-col items-center justify-center gap-3 p-6">
-                    <div className="h-16 w-16 rounded-2xl bg-violet-500/20 border-2 border-violet-500/40 flex items-center justify-center text-violet-400 shadow-xl">
-                      <MessageSquare className="h-8 w-8" />
+                  <div className="relative aspect-[3/4] w-full bg-gradient-to-br from-violet-950/60 via-zinc-950 to-zinc-900 overflow-hidden flex flex-col items-center justify-center gap-2 sm:gap-3 p-3 sm:p-6">
+                    <div className="h-11 w-11 sm:h-16 sm:w-16 rounded-xl sm:rounded-2xl bg-violet-500/20 border-2 border-violet-500/40 flex items-center justify-center text-violet-400 shadow-xl">
+                      <MessageSquare className="h-5 w-5 sm:h-8 sm:w-8" />
                     </div>
-                    <div className="text-center space-y-1">
-                      <span className="text-lg font-bold text-violet-300 block">Skip Selection</span>
-                      <span className="text-xs text-zinc-400 block leading-relaxed max-w-[200px]">
+                    <div className="text-center space-y-0.5 sm:space-y-1">
+                      <span className="text-sm sm:text-lg font-bold text-violet-300 block">Skip Selection</span>
+                      <span className="text-[10px] sm:text-xs text-zinc-400 block leading-snug sm:leading-relaxed max-w-[200px]">
                         I&apos;ll discuss my desired hairstyle &amp; beard with the barber at the shop
                       </span>
                     </div>
-                    <Badge className="bg-violet-500/20 text-violet-300 border-violet-500/40 text-[10px] font-bold mt-2">
+                    <Badge className="bg-violet-500/20 text-violet-300 border-violet-500/40 text-[9px] sm:text-[10px] font-bold mt-1 sm:mt-2">
                       <MessageSquare className="h-2.5 w-2.5 mr-1" />
                       Open Consultation
                     </Badge>
                   </div>
-                  <div className="p-4 space-y-3">
-                    <h3 className="font-bold text-base text-violet-300 truncate">
+                  <div className="p-2.5 sm:p-4 space-y-2 sm:space-y-3">
+                    <h3 className="font-bold text-xs sm:text-base text-violet-300 truncate">
                       Consultation — Discuss with Barber
                     </h3>
-                    <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-1.5 text-zinc-400 font-medium">
-                        <Clock3 className="h-3.5 w-3.5 text-violet-400" />
-                        <span>30 min slot</span>
+                    <div className="pt-1.5 sm:pt-2 border-t border-zinc-800/80 flex items-center justify-between text-[11px] sm:text-xs">
+                      <div className="flex items-center gap-1 sm:gap-1.5 text-zinc-400 font-medium">
+                        <Clock3 className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-violet-400" />
+                        <span>30 min<span className="hidden sm:inline"> slot</span></span>
                       </div>
-                      <span className="text-violet-400 font-semibold flex items-center gap-1">
+                      <span className="text-violet-400 font-semibold flex items-center gap-0.5 sm:gap-1">
                         {isConsultation ? "Selected" : "Choose"}
                         <ChevronRight className="h-3 w-3" />
                       </span>
@@ -768,7 +768,7 @@ export function CustomerBooking() {
                 return (
                   <div
                     key={item.id}
-                    className={`group rounded-2xl border overflow-hidden transition-all duration-200 flex flex-col justify-between relative bg-zinc-900/70 hover:shadow-xl ${
+                    className={`group rounded-xl sm:rounded-2xl border overflow-hidden transition-all duration-200 flex flex-col justify-between relative bg-zinc-900/70 hover:shadow-xl ${
                       isSelected
                         ? "border-orange-500 ring-2 ring-orange-500/50 shadow-xl shadow-orange-500/15 scale-[1.01]"
                         : "border-zinc-800 hover:border-zinc-700 hover:bg-zinc-900/95"
@@ -787,12 +787,12 @@ export function CustomerBooking() {
                           alt={item.name}
                           fill
                           unoptimized
-                          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
+                          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 50vw, 25vw"
                           className="object-cover object-center group-hover:scale-105 transition-transform duration-300"
                         />
                       ) : (
                         <div className="h-full w-full flex items-center justify-center text-zinc-600 bg-zinc-900">
-                          <Scissors className="h-10 w-10" />
+                          <Scissors className="h-8 w-8 sm:h-10 sm:w-10" />
                         </div>
                       )}
 
@@ -800,9 +800,9 @@ export function CustomerBooking() {
                       <div className="absolute inset-0 bg-gradient-to-t from-zinc-950/90 via-transparent to-black/30 pointer-events-none" />
 
                       {/* Category Badge & Expand Button */}
-                      <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between pointer-events-none">
+                      <div className="absolute top-2 left-2 right-2 sm:top-2.5 sm:left-2.5 sm:right-2.5 flex items-center justify-between gap-1 pointer-events-none">
                         {item.category && (
-                          <Badge className="bg-zinc-950/85 backdrop-blur-md text-orange-400 border-zinc-800 text-[10px] pointer-events-auto">
+                          <Badge className="bg-zinc-950/85 backdrop-blur-md text-orange-400 border-zinc-800 text-[9px] sm:text-[10px] px-1.5 sm:px-2.5 max-w-[72%] truncate pointer-events-auto">
                             {item.category}
                           </Badge>
                         )}
@@ -813,43 +813,43 @@ export function CustomerBooking() {
                             e.stopPropagation();
                             setPreviewHairstyle(item);
                           }}
-                          className="h-8 w-8 rounded-full bg-zinc-950/85 backdrop-blur-md text-zinc-300 hover:text-white hover:bg-orange-500 flex items-center justify-center transition-all pointer-events-auto shadow-lg"
+                          className="h-7 w-7 sm:h-8 sm:w-8 shrink-0 rounded-full bg-zinc-950/85 backdrop-blur-md text-zinc-300 hover:text-white hover:bg-orange-500 flex items-center justify-center transition-all pointer-events-auto shadow-lg"
                           title="Expand full photo & details"
                         >
-                          <Maximize2 className="h-3.5 w-3.5" />
+                          <Maximize2 className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                         </button>
                       </div>
 
                       {/* Selected Pill */}
                       {isSelected && (
-                        <div className="absolute bottom-2.5 left-2.5 bg-emerald-500 text-zinc-950 text-[10px] font-black uppercase px-2 py-1 rounded-lg flex items-center gap-1 shadow-md">
-                          <Check className="h-3 w-3" />
+                        <div className="absolute bottom-2 left-2 sm:bottom-2.5 sm:left-2.5 bg-emerald-500 text-zinc-950 text-[9px] sm:text-[10px] font-black uppercase px-1.5 py-0.5 sm:px-2 sm:py-1 rounded-md sm:rounded-lg flex items-center gap-0.5 sm:gap-1 shadow-md">
+                          <Check className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
                           Added
                         </div>
                       )}
 
                       {/* Price Tag Overlay */}
-                      <div className="absolute bottom-2.5 right-2.5 font-mono text-sm font-bold bg-zinc-950/90 px-2.5 py-1 rounded-lg text-orange-400 border border-zinc-800 shadow-md">
+                      <div className="absolute bottom-2 right-2 sm:bottom-2.5 sm:right-2.5 font-mono text-xs sm:text-sm font-bold bg-zinc-950/90 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md sm:rounded-lg text-orange-400 border border-zinc-800 shadow-md">
                         {formatMoney(item.price)}
                       </div>
                     </div>
 
                     {/* Card Details: Name, Time, and Toggle Action */}
-                    <div className="p-4 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
+                    <div className="p-2.5 sm:p-4 space-y-2 sm:space-y-3">
+                      <div className="flex items-center justify-between gap-1 sm:gap-2">
                         <h3
                           onClick={() => setPreviewHairstyle(item)}
-                          className="font-bold text-base text-zinc-100 group-hover:text-orange-400 transition-colors truncate cursor-pointer"
+                          className="font-bold text-xs sm:text-base text-zinc-100 group-hover:text-orange-400 transition-colors truncate cursor-pointer"
                           title={item.name}
                         >
                           {item.name}
                         </h3>
                       </div>
 
-                      <div className="pt-2 border-t border-zinc-800/80 flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-1.5 text-zinc-400 font-medium">
-                          <Clock3 className="h-3.5 w-3.5 text-orange-400" />
-                          <span>{item.duration_minutes} mins</span>
+                      <div className="pt-1.5 sm:pt-2 border-t border-zinc-800/80 flex items-center justify-between gap-1 text-[11px] sm:text-xs">
+                        <div className="flex items-center gap-1 sm:gap-1.5 text-zinc-400 font-medium whitespace-nowrap">
+                          <Clock3 className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-orange-400" />
+                          <span>{item.duration_minutes}<span className="hidden sm:inline"> mins</span><span className="sm:hidden">m</span></span>
                         </div>
 
                         <Button
@@ -867,7 +867,7 @@ export function CustomerBooking() {
                               setSelectedServiceId((prev) => (prev === item.id ? null : item.id));
                             }
                           }}
-                          className={`h-8 text-xs font-bold gap-1 px-3.5 ${
+                          className={`h-7 sm:h-8 text-[11px] sm:text-xs font-bold gap-0.5 sm:gap-1 px-2 sm:px-3.5 ${
                             isSelected
                               ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20"
                               : "bg-[#FF5722] hover:bg-[#F4511E] text-white shadow-md shadow-orange-500/20"

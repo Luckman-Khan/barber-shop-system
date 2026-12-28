@@ -95,19 +95,19 @@ export function AppHeader() {
 
   return (
     <header className="sticky top-0 z-50 border-b border-zinc-800/80 bg-[#0d1117]/95 backdrop-blur-md">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6 sm:py-3">
         {/* Brand: Matching Demo (Circle Scissor Icon + BARBERSHOP) */}
-        <Link href={isStaffOrOwner ? "/dashboard" : "/"} className="flex items-center gap-2.5 group">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#1c1e24] border border-orange-500/40 text-orange-500 shadow-md group-hover:scale-105 transition-transform">
-            <Scissors className="h-4 w-4 rotate-[-45deg]" />
+        <Link href={isStaffOrOwner ? "/dashboard" : "/"} className="flex shrink-0 items-center gap-1.5 sm:gap-2.5 group">
+          <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-[#1c1e24] border border-orange-500/40 text-orange-500 shadow-md group-hover:scale-105 transition-transform">
+            <Scissors className="h-3.5 w-3.5 sm:h-4 sm:w-4 rotate-[-45deg]" />
           </div>
-          <span className="text-lg font-extrabold tracking-tight text-white font-sans">
+          <span className="text-sm sm:text-lg font-extrabold tracking-tight text-white font-sans">
             BARBER<span className="text-[#FF5722]">SHOP</span>
           </span>
         </Link>
 
         {/* Right Section: IST Clock & Staff/Owner Access */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
           {/* Live clock */}
           <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/80 border border-zinc-800 text-[11px] text-zinc-300">
             <Clock className="h-3 w-3 text-orange-400 animate-pulse" />
@@ -123,7 +123,7 @@ export function AppHeader() {
                   ? "Notifications blocked — allow them in your browser site settings"
                   : "Click to enable pop-up booking alerts"
               }
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+              className={`flex shrink-0 items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                 notifPermission === "denied"
                   ? "border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
                   : "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
@@ -141,22 +141,40 @@ export function AppHeader() {
           )}
 
           {user ? (
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-1 sm:gap-2.5">
               {isStaffOrOwner ? (
                 <Link
                   href="/dashboard"
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  className={`flex shrink-0 items-center gap-1 sm:gap-1.5 whitespace-nowrap px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors ${
                     pathname === "/dashboard"
                       ? "bg-orange-500/20 text-orange-300 border border-orange-500/40"
                       : "text-zinc-300 hover:text-white hover:bg-zinc-900"
                   }`}
                 >
-                  <LayoutDashboard className="h-3.5 w-3.5 text-orange-400" />
-                  {user.role === "ADMIN" ? "Admin Operations" : "Barber Chair"}
+                  <LayoutDashboard className="h-3.5 w-3.5 shrink-0 text-orange-400" />
+                  {user.role === "ADMIN" ? (
+                    <span>Admin<span className="hidden sm:inline"> Operations</span></span>
+                  ) : (
+                    <span><span className="hidden sm:inline">Barber </span>Chair</span>
+                  )}
                 </Link>
               ) : null}
 
-              {user.role === "ADMIN" && <Link href="/settings" className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${pathname === "/settings" ? "bg-orange-500/20 text-orange-300 border border-orange-500/40" : "text-zinc-300 hover:text-white hover:bg-zinc-900"}`}><Settings className="h-3.5 w-3.5 text-orange-400" />Settings</Link>}
+              {user.role === "ADMIN" && (
+                <Link
+                  href="/settings"
+                  title="Settings"
+                  aria-label="Settings"
+                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors ${
+                    pathname === "/settings"
+                      ? "bg-orange-500/20 text-orange-300 border border-orange-500/40"
+                      : "text-zinc-300 hover:text-white hover:bg-zinc-900"
+                  }`}
+                >
+                  <Settings className="h-3.5 w-3.5 shrink-0 text-orange-400" />
+                  <span className="hidden sm:inline">Settings</span>
+                </Link>
+              )}
 
               <div className="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-xs">
                 <div className={`h-5 w-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
@@ -180,8 +198,9 @@ export function AppHeader() {
                 variant="ghost"
                 size="sm"
                 onClick={handleLogout}
-                className="h-8 text-xs text-zinc-400 hover:text-rose-300 hover:bg-rose-950/20 gap-1 px-2.5"
+                className="h-8 shrink-0 text-xs text-zinc-400 hover:text-rose-300 hover:bg-rose-950/20 gap-1 px-2 sm:px-2.5"
                 title="Log out from this tab"
+                aria-label="Logout"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Logout</span>
